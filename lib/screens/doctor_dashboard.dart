@@ -8,6 +8,7 @@ import '../services/incoming_call_service.dart';
 import '../services/phone_auth_service.dart';
 import '../services/telegram/AgoraVideoCallPage.dart';
 import '../models/patient_report.dart';
+import '../widgets/delete_account_button.dart';
 import '../widgets/help_support_card.dart';
 import '../widgets/ratings_card.dart';
 import '../widgets/profile_image.dart';
@@ -4095,6 +4096,10 @@ onChanged: isUpdatingAvailability
             ),
 
           ),
+
+          const SizedBox(height: 12),
+
+          const DeleteAccountButton(role: 'doctor'),
 
         ],
 

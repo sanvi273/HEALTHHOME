@@ -7,6 +7,7 @@ import 'services/phone_auth_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../pharmacy/add_medicine_page.dart';
 import '../pharmacy/my_medicines_page.dart';
+import 'widgets/delete_account_button.dart';
 import 'widgets/help_support_card.dart';
 import 'widgets/ratings_card.dart';
 import 'widgets/profile_image.dart';
@@ -6024,6 +6025,11 @@ extension PharmacyProfileExtension on _PharmacyDashboardState {
                 );
               },
             ),
+          ),
+
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 34),
+            child: DeleteAccountButton(role: 'pharmacy'),
           ),
 
           const SizedBox(height: 20),

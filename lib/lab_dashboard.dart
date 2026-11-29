@@ -5,6 +5,7 @@ import 'services/phone_auth_service.dart';
 import 'package:healthhome/screens/onboarding_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'upload_lab_report_page.dart';
+import 'widgets/delete_account_button.dart';
 import 'widgets/help_support_card.dart';
 import 'widgets/ratings_card.dart';
 import 'widgets/profile_image.dart';
@@ -4794,6 +4795,11 @@ Widget profilePage() {
               ),
             ),
           ),
+        ),
+
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20),
+          child: DeleteAccountButton(role: 'laboratory'),
         ),
 
         const SizedBox(height: 30),

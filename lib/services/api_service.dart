@@ -101,6 +101,32 @@ class ApiService {
   // AUTH
   // ============================================================
 
+  static Future<Map<String, dynamic>> deleteAccount({
+    required String idToken,
+  }) async {
+    final response = await http.delete(
+      Uri.parse("$baseUrl/api/account"),
+      headers: await _getAuthHeaders(),
+      body: jsonEncode({"idToken": idToken}),
+    );
+
+    Map<String, dynamic> data = {};
+    if (response.body.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map) data = Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return data;
+    }
+
+    throw Exception(
+      data["message"] ?? "Could not delete the account. Please try again later.",
+    );
+  }
+
   static Future<Map<String, dynamic>> getCurrentTerms(String role) async {
     final response = await termsClient.get(Uri.parse(
       "$baseUrl/api/terms/${Uri.encodeComponent(role.toLowerCase())}/current",

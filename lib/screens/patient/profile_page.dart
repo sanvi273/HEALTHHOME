@@ -7,6 +7,7 @@ import '../../services/api_service.dart';
 import '../../services/incoming_call_service.dart';
 import '../../services/phone_auth_service.dart';
 import '../payment/payment_history_page.dart';
+import '../../widgets/delete_account_button.dart';
 import '../../widgets/help_support_card.dart';
 import '../../widgets/profile_image.dart';
 import '../edit_profile_screen.dart';
@@ -685,6 +686,13 @@ class _ProfilePageState extends State<ProfilePage> {
                   ),
                 ),
               ),
+            ),
+
+            const SizedBox(height: 12),
+
+            const DeleteAccountButton(
+              role: 'patient',
+              loginRole: 'patient',
             ),
 
             const SizedBox(height: 30),
