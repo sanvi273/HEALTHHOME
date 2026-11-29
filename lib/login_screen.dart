@@ -652,13 +652,14 @@ class _LoginScreenState extends State<LoginScreen> {
         'invalid-verification-code' => 'The OTP is incorrect. Check the code and try again.',
         'session-expired' => 'The OTP expired. Request a new code.',
         'too-many-requests' => 'Too many OTP attempts. Please wait and try again.',
-        'quota-exceeded' => 'SMS quota is unavailable. Please try again later.',
+        'quota-exceeded' => 'SMS quota is unavailable. Check Firebase billing/quota or try again later.',
+        'billing-not-enabled' => 'Cloud Billing is not enabled for the Firebase project. SMS sign-in cannot work until billing is linked.',
         'network-request-failed' => 'Check your internet connection and try again.',
         'app-not-authorized' => 'Phone sign-in is not configured for this app in Firebase.',
         'operation-not-allowed' => 'Phone sign-in is disabled in Firebase Authentication.',
         'captcha-check-failed' => 'reCAPTCHA verification failed. Please try again.',
         'web-context-cancelled' => 'reCAPTCHA was closed before verification. Please try again.',
-        'invalid-app-credential' => 'Firebase app verification failed. Check web authorized domains or Android SHA fingerprints.',
+        'invalid-app-credential' => 'reCAPTCHA token was rejected or expired. On web, check Authorized domains and reCAPTCHA/App Check settings; on Android, check SHA fingerprints.',
         'phone-auth-unsupported-platform' =>
           'Phone OTP is available in the mobile app and web browser.',
         _ => firebaseMessage.isNotEmpty
