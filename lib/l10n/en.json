@@ -116,6 +116,7 @@
   "state": "State",
   "pincode": "Pincode",
   "mobileNumber": "Mobile Number",
+  "mobileNumberFormat": "India (+91): 10 digits, e.g. 98765 43210. +91 is added automatically",
   "sendOtp": "Send OTP",
   "verifyOtp": "Verify OTP",
   "continue": "Continue",

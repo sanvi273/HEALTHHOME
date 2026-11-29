@@ -353,6 +353,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   hint: "mobileNumber".tr(),
                   icon: Icons.phone,
                   keyboardType: TextInputType.phone,
+                  helperText: "mobileNumberFormat".tr(),
                   onChanged: _handlePhoneChanged,
                 ),
 
@@ -1796,6 +1797,7 @@ class _LoginScreenState extends State<LoginScreen> {
     bool obscure = false,
     TextInputType keyboardType = TextInputType.text,
     int? maxLength,
+    String? helperText,
     ValueChanged<String>? onChanged,
   }) {
     return Padding(
@@ -1810,6 +1812,8 @@ class _LoginScreenState extends State<LoginScreen> {
         onChanged: onChanged,
         decoration: InputDecoration(
           hintText: hint,
+          helperText: helperText,
+          helperMaxLines: 2,
           prefixIcon: Icon(
             icon,
             color: const Color(
