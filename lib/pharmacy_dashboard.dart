@@ -1413,15 +1413,11 @@ Future<List<Map<String, dynamic>>?> _selectPrescriptionMedicines(
 
     if (!mounted) return;
 
-    await loadDeliveryPartners();
-
-    if (!mounted) return;
-
-    await loadOrders();
-
-    if (!mounted) return;
-
-    await loadMedicines();
+    await Future.wait([
+      loadDeliveryPartners(),
+      loadOrders(),
+      loadMedicines(),
+    ]);
   }
 
   // ============================================================

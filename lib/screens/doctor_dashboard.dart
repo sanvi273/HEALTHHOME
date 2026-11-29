@@ -193,9 +193,12 @@ String? doctorPrescriptionTemplatesError;
   }
 
   Future<void> initialize() async {
-    await loadDoctor();
+    await Future.wait([
+      loadDoctor(),
+      loadDoctorPrescriptionTemplates(),
+    ]);
+    if (!mounted) return;
     await loadAppointments();
-    loadDoctorPrescriptionTemplates();
   }
 
   Future<void> loadDoctorPrescriptionTemplates() async {
@@ -1010,10 +1013,6 @@ Future<void> loadAppointments() async {
             currentIndex = index;
 
           });
-
-          if (index == 0) {
-            loadAppointments();
-          }
 
         },
 

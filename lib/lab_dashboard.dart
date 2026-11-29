@@ -67,9 +67,11 @@ Future<void> loadLab() async {
 
    labData = currentLab;
 
-await loadLabOrders();
-await loadSampleCollectors();
-await loadLabTests();
+await Future.wait([
+  loadLabOrders(),
+  loadSampleCollectors(),
+  loadLabTests(),
+]);
 
 if (!mounted) return;
 
@@ -564,9 +566,7 @@ type: BottomNavigationBarType.fixed,
         unselectedItemColor:
         Colors.grey,
 
-        onTap: (value) async {
-  await loadLabOrders();
-
+        onTap: (value) {
   setState(() {
     currentIndex = value;
   });

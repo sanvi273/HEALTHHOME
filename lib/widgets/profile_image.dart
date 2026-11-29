@@ -26,6 +26,8 @@ class HealthHomeProfileAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final url = imageUrl?.trim() ?? "";
     final size = radius * 2;
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final cacheSize = (size * pixelRatio).round().clamp(1, 512).toInt();
 
     return CircleAvatar(
       radius: radius,
@@ -39,6 +41,8 @@ class HealthHomeProfileAvatar extends StatelessWidget {
                 child: Image.network(
                   url,
                   fit: BoxFit.cover,
+                  cacheWidth: cacheSize,
+                  cacheHeight: cacheSize,
                   errorBuilder: (_, __, ___) => Icon(
                     fallbackIcon,
                     size: radius * 1.1,

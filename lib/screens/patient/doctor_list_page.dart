@@ -16,6 +16,7 @@ class DoctorsListPage extends StatefulWidget {
 
 class _DoctorsListPageState extends State<DoctorsListPage> {
   List doctors = [];
+  List _filteredDoctors = [];
   bool loading = true;
   String? _loadError;
 
@@ -46,7 +47,22 @@ class _DoctorsListPageState extends State<DoctorsListPage> {
     loadDoctors();
   }
 
-  Future<void> loadDoctors() async {
+  void _applyFilter() {
+    final query = searchText.trim().toLowerCase();
+    _filteredDoctors = doctors.where((doctor) {
+      final name = (doctor["name"] ?? "").toString().toLowerCase();
+      final specialization =
+          (doctor["specialization"] ?? "").toString().toLowerCase();
+
+      final matchesSearch = name.contains(query);
+      final matchesCategory = selectedCategory == "All" ||
+          specialization.contains(selectedCategory.toLowerCase());
+
+      return matchesSearch && matchesCategory;
+    }).toList();
+  }
+
+  Future<void> loadDoctors({bool forceRefresh = false}) async {
     if (mounted) {
       setState(() {
         loading = true;
@@ -55,10 +71,12 @@ class _DoctorsListPageState extends State<DoctorsListPage> {
     }
 
     try {
-      final loadedDoctors = await ApiService.getDoctors();
+      final loadedDoctors =
+          await ApiService.getDoctors(forceRefresh: forceRefresh);
       if (!mounted) return;
       setState(() {
         doctors = loadedDoctors;
+        _applyFilter();
       });
     } catch (e) {
       debugPrint("LOAD DOCTORS ERROR: $e");
@@ -115,21 +133,7 @@ class _DoctorsListPageState extends State<DoctorsListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final filteredDoctors = doctors.where((doctor) {
-      final matchesSearch = (doctor["name"] ?? "")
-          .toString()
-          .toLowerCase()
-          .contains(searchText);
-
-      final matchesCategory = selectedCategory == "All"
-          ? true
-          : (doctor["specialization"] ?? "")
-              .toString()
-              .toLowerCase()
-              .contains(selectedCategory.toLowerCase());
-
-      return matchesSearch && matchesCategory;
-    }).toList();
+    final filteredDoctors = _filteredDoctors;
 
     return Scaffold(
       appBar: AppBar(
@@ -166,7 +170,7 @@ class _DoctorsListPageState extends State<DoctorsListPage> {
                         ),
                         const SizedBox(height: 16),
                         OutlinedButton.icon(
-                          onPressed: loadDoctors,
+                          onPressed: () => loadDoctors(forceRefresh: true),
                           icon: const Icon(Icons.refresh),
                           label: const Text("Retry"),
                         ),
@@ -189,6 +193,7 @@ class _DoctorsListPageState extends State<DoctorsListPage> {
                     onChanged: (value) {
                       setState(() {
                         searchText = value.toLowerCase();
+                        _applyFilter();
                       });
                     },
                   ),
@@ -214,6 +219,7 @@ class _DoctorsListPageState extends State<DoctorsListPage> {
                           onSelected: (_) {
                             setState(() {
                               selectedCategory = category;
+                              _applyFilter();
                             });
                           },
                         ),

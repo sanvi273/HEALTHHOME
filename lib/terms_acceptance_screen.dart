@@ -32,6 +32,10 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
   bool _agreed = false;
   bool _alreadyAccepted = false;
   String? _error;
+  List<Widget>? _documentWidgets;
+
+  static final RegExp _numberedLinePattern =
+      RegExp(r'^\d+\.\s+[^.!?]+$');
 
   static const Map<String, String> _documentTypes = {
     'patient': 'patient_individual',
@@ -65,13 +69,16 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
     }
   }
 
-  Future<void> _loadTerms() async {
+  Future<void> _loadTerms({bool forceRefresh = false}) async {
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final document = await ApiService.getCurrentTerms(widget.selectedRole);
+      final document = await ApiService.getCurrentTerms(
+        widget.selectedRole,
+        forceRefresh: forceRefresh,
+      );
       if (!mounted) return;
       if (document['success'] != true ||
           document['role']?.toString() != widget.selectedRole ||
@@ -84,6 +91,9 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
           (document['contentHash']?.toString().trim().isEmpty ?? true)) {
         throw Exception('The terms document is unavailable. Please try again.');
       }
+
+      final paragraphs =
+          _documentParagraphs(document['content']?.toString() ?? '');
 
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString(_tokenKey);
@@ -101,6 +111,7 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
                 document['version']?.toString()) {
           setState(() {
             _document = document;
+            _documentWidgets = paragraphs;
             _loading = false;
             _alreadyAccepted = true;
           });
@@ -110,6 +121,7 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
 
       setState(() {
         _document = document;
+        _documentWidgets = paragraphs;
         _loading = false;
       });
     } catch (error) {
@@ -168,7 +180,7 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
           _agreed = false;
           _loading = true;
         });
-        await _loadTerms();
+        await _loadTerms(forceRefresh: true);
         return;
       }
       final token = response['acceptanceToken']?.toString() ?? '';
@@ -191,7 +203,7 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
           _agreed = false;
           _loading = true;
         });
-        await _loadTerms();
+        await _loadTerms(forceRefresh: true);
         return;
       }
       await prefs.setString(_tokenKey, token);
@@ -239,7 +251,7 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
       final line = rawLine.trim();
       if (line.isEmpty) {
         widgets.add(const SizedBox(height: 8));
-      } else if (RegExp(r'^\d+\.\s+[^.!?]+$').hasMatch(line)) {
+      } else if (_numberedLinePattern.hasMatch(line)) {
         widgets.add(Padding(
           padding: const EdgeInsets.only(top: 12, bottom: 4),
           child: Text(line,
@@ -310,7 +322,8 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
                         Text(_error!, textAlign: TextAlign.center),
                         const SizedBox(height: 12),
                         FilledButton(
-                          onPressed: _loadTerms,
+                          onPressed: () =>
+                              _loadTerms(forceRefresh: true),
                           style: FilledButton.styleFrom(
                               backgroundColor: const Color(0xff00C2CB)),
                           child: const Text('Retry'),
@@ -338,8 +351,7 @@ class _TermsAcceptanceScreenState extends State<TermsAcceptanceScreen> {
                                         fontWeight: FontWeight.bold,
                                         color: colors.onSurface)),
                                 const SizedBox(height: 18),
-                                ..._documentParagraphs(
-                                    document?['content']?.toString() ?? ''),
+                                ...?_documentWidgets,
                                 const SizedBox(height: 16),
                                 if (!_readToEnd)
                                   Text(

@@ -11,11 +11,82 @@ import 'package:open_filex/open_filex.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/patient_report_upload.dart';
 
+class _CacheEntry<T> {
+  const _CacheEntry(this.value, this.createdAt);
+
+  final T value;
+  final DateTime createdAt;
+
+  bool isFresh(Duration ttl) =>
+      DateTime.now().difference(createdAt) < ttl;
+}
+
 class ApiService {
   // Injectable client used only by the Terms endpoints and their widget tests.
   static http.Client? _termsClient;
   static http.Client get termsClient => _termsClient ??= http.Client();
-  static set termsClient(http.Client client) => _termsClient = client;
+  static set termsClient(http.Client client) {
+    _termsClient = client;
+    // Injecting a client means a new flow/session, so cached terms must not leak.
+    _termsCache.clear();
+    _termsValidationCache.clear();
+  }
+
+  // One long-lived client reuses connections across every request.
+  static final http.Client _apiClient = http.Client();
+  static const Duration _requestTimeout = Duration(seconds: 90);
+
+  static Future<http.Response> _get(
+    Uri url, {
+    Map<String, String>? headers,
+  }) =>
+      _apiClient.get(url, headers: headers).timeout(_requestTimeout);
+
+  static Future<http.Response> _post(
+    Uri url, {
+    Map<String, String>? headers,
+    Object? body,
+    Encoding? encoding,
+  }) =>
+      _apiClient.post(
+        url,
+        headers: headers,
+        body: body,
+        encoding: encoding,
+      ).timeout(_requestTimeout);
+
+  static Future<http.Response> _put(
+    Uri url, {
+    Map<String, String>? headers,
+    Object? body,
+    Encoding? encoding,
+  }) =>
+      _apiClient.put(
+        url,
+        headers: headers,
+        body: body,
+        encoding: encoding,
+      ).timeout(_requestTimeout);
+
+  static Future<http.Response> _delete(
+    Uri url, {
+    Map<String, String>? headers,
+    Object? body,
+    Encoding? encoding,
+  }) =>
+      _apiClient.delete(
+        url,
+        headers: headers,
+        body: body,
+        encoding: encoding,
+      ).timeout(_requestTimeout);
+
+  static const Duration _termsCacheTtl = Duration(minutes: 5);
+  static const Duration _doctorsCacheTtl = Duration(seconds: 30);
+  static final Map<String, _CacheEntry<Map<String, dynamic>>> _termsCache = {};
+  static final Map<String, _CacheEntry<Map<String, dynamic>>>
+      _termsValidationCache = {};
+  static final Map<String, _CacheEntry<List<dynamic>>> _doctorsCache = {};
 
   // ============================================================
   // BASE URL
@@ -104,7 +175,7 @@ class ApiService {
   static Future<Map<String, dynamic>> deleteAccount({
     required String idToken,
   }) async {
-    final response = await http.delete(
+    final response = await _delete(
       Uri.parse("$baseUrl/api/account"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({"idToken": idToken}),
@@ -127,11 +198,34 @@ class ApiService {
     );
   }
 
-  static Future<Map<String, dynamic>> getCurrentTerms(String role) async {
+  static Future<Map<String, dynamic>> getCurrentTerms(
+    String role, {
+    bool forceRefresh = false,
+  }) async {
+    final cacheKey = role.toLowerCase();
+    final cached = _termsCache[cacheKey];
+    if (!forceRefresh &&
+        cached != null &&
+        cached.isFresh(_termsCacheTtl)) {
+      return cached.value;
+    }
+
     final response = await termsClient.get(Uri.parse(
-      "$baseUrl/api/terms/${Uri.encodeComponent(role.toLowerCase())}/current",
-    ));
-    return Map<String, dynamic>.from(jsonDecode(response.body));
+      "$baseUrl/api/terms/${Uri.encodeComponent(cacheKey)}/current",
+    )).timeout(_requestTimeout);
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception("Unable to load the current terms.");
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map) {
+      throw Exception("The terms response was invalid.");
+    }
+
+    final data = Map<String, dynamic>.from(decoded);
+    _termsCache[cacheKey] = _CacheEntry(data, DateTime.now());
+    return data;
   }
 
   static Future<Map<String, dynamic>> acceptTerms({
@@ -161,6 +255,12 @@ class ApiService {
     required String selectedRole,
     required String acceptanceToken,
   }) async {
+    final cacheKey = "$selectedRole|$acceptanceToken";
+    final cached = _termsValidationCache[cacheKey];
+    if (cached != null && cached.value["accepted"] == true) {
+      return cached.value;
+    }
+
     final response = await termsClient.post(
       Uri.parse("$baseUrl/api/terms/acceptance/validate"),
       headers: {"Content-Type": "application/json"},
@@ -168,8 +268,22 @@ class ApiService {
         "selectedRole": selectedRole,
         "acceptanceToken": acceptanceToken,
       }),
-    );
-    return Map<String, dynamic>.from(jsonDecode(response.body));
+    ).timeout(_requestTimeout);
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception("Unable to validate the saved terms acceptance.");
+    }
+
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map) {
+      throw Exception("The terms validation response was invalid.");
+    }
+
+    final data = Map<String, dynamic>.from(decoded);
+    if (data["accepted"] == true) {
+      _termsValidationCache[cacheKey] = _CacheEntry(data, DateTime.now());
+    }
+    return data;
   }
 
   static Future<Map<String, dynamic>> registerUser({
@@ -187,7 +301,7 @@ class ApiService {
     String? termsAcceptanceToken,
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse("$baseUrl/api/auth/register"),
         headers: {
           "Content-Type": "application/json",
@@ -227,7 +341,7 @@ class ApiService {
     required String role,
     String? termsAcceptanceToken,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/auth/login"),
       headers: {
         "Content-Type": "application/json",
@@ -260,7 +374,7 @@ class ApiService {
     List<Map<String, dynamic>> documents = const [],
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse("$baseUrl/api/verification/submit"),
         headers: {
           "Content-Type": "application/json",
@@ -351,7 +465,7 @@ class ApiService {
     required String token,
   }) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse("$baseUrl/api/verification/my"),
         headers: {
           "Content-Type": "application/json",
@@ -374,7 +488,7 @@ class ApiService {
     required String token,
   }) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse("$baseUrl/api/verification/my"),
         headers: {
           "Content-Type": "application/json",
@@ -403,7 +517,7 @@ class ApiService {
   }) async {
     final uri = Uri.parse("$baseUrl/api/admin/analytics")
         .replace(queryParameters: {"period": period});
-    final response = await http.get(
+    final response = await _get(
       uri,
       headers: {
         "Content-Type": "application/json",
@@ -442,7 +556,7 @@ class ApiService {
     required String token,
   }) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse("$baseUrl/api/verification/admin/all"),
         headers: {
           "Content-Type": "application/json",
@@ -474,7 +588,7 @@ class ApiService {
     required String token,
   }) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse("$baseUrl/api/verification/admin/$id/approve"),
         headers: {
           "Content-Type": "application/json",
@@ -507,7 +621,7 @@ class ApiService {
     required String token,
   }) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse("$baseUrl/api/verification/admin/$id/reject"),
         headers: {
           "Content-Type": "application/json",
@@ -537,8 +651,15 @@ class ApiService {
   // DOCTORS
   // ============================================================
 
-  static Future<List<dynamic>> getDoctors() async {
-    final response = await http.get(
+  static Future<List<dynamic>> getDoctors({bool forceRefresh = false}) async {
+    final cached = _doctorsCache["all"];
+    if (!forceRefresh &&
+        cached != null &&
+        cached.isFresh(_doctorsCacheTtl)) {
+      return cached.value;
+    }
+
+    final response = await _get(
       Uri.parse("$baseUrl/api/doctors/all"),
     );
 
@@ -559,13 +680,15 @@ class ApiService {
       );
     }
 
-    return List<dynamic>.from(decoded["doctors"] as List);
+    final doctors = List<dynamic>.from(decoded["doctors"] as List);
+    _doctorsCache["all"] = _CacheEntry(doctors, DateTime.now());
+    return doctors;
   }
 
   static Future<Map<String, dynamic>> getDoctorProfile(
     String phone,
   ) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/doctors/profile/${Uri.encodeComponent(phone)}",
       ),
@@ -578,7 +701,7 @@ class ApiService {
     required String doctorId,
     required bool isAvailable,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse('$baseUrl/api/doctors/availability/$doctorId'),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'isAvailable': isAvailable}),
@@ -599,7 +722,7 @@ class ApiService {
     required String doctorId,
     required Map<String, dynamic> consultationSchedules,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse('$baseUrl/api/doctors/schedule/$doctorId'),
       headers: await _getAuthHeaders(),
       body: jsonEncode({
@@ -637,7 +760,7 @@ class ApiService {
     if (token != null && token.trim().isNotEmpty) {
       headers["Authorization"] = "Bearer ${token.trim()}";
     }
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/doctors/add"),
       headers: headers,
       body: jsonEncode({
@@ -663,7 +786,7 @@ class ApiService {
   // ============================================================
 
   static Future<List<dynamic>> getLabs() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/labs/all"),
     );
 
@@ -688,7 +811,7 @@ class ApiService {
   static Future<Map<String, dynamic>> getLabProfile(
     String phone,
   ) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/labs/profile/${Uri.encodeComponent(phone)}",
       ),
@@ -711,7 +834,7 @@ class ApiService {
     if (token != null && token.trim().isNotEmpty) {
       headers["Authorization"] = "Bearer ${token.trim()}";
     }
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/labs/add"),
       headers: headers,
       body: jsonEncode({
@@ -731,7 +854,7 @@ class ApiService {
   // ============================================================
 
   static Future<List<dynamic>> getPharmacies() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/pharmacies/all"),
     );
 
@@ -760,7 +883,7 @@ class ApiService {
       "$baseUrl/api/pharmacies/profile/${Uri.encodeComponent(phone)}",
     );
 
-    final response = await http.get(url);
+    final response = await _get(url);
 
     if (response.body.isEmpty) {
       throw Exception(
@@ -780,7 +903,7 @@ class ApiService {
     required String address,
     required String phone,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/pharmacies/add"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({
@@ -817,7 +940,7 @@ class ApiService {
   }
 
   static Future<List<Map<String, dynamic>>> getEligibleReviews() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/ratings/eligible"),
       headers: await _getAuthHeaders(),
     );
@@ -843,7 +966,7 @@ class ApiService {
     required int rating,
     String review = "",
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/ratings"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({
@@ -866,7 +989,7 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> getProviderReviews() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/ratings/mine"),
       headers: await _getAuthHeaders(),
     );
@@ -895,7 +1018,7 @@ class ApiService {
       );
     }
 
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/ratings/public/${Uri.encodeComponent(normalizedEntityType)}/${Uri.encodeComponent(normalizedTargetId)}",
       ),
@@ -962,7 +1085,7 @@ class ApiService {
       return jsonDecode(response.body);
     }
 
-    final response = await http.post(
+    final response = await _post(
       uri,
       headers: await _getAuthHeaders(),
       body: jsonEncode(fields),
@@ -971,16 +1094,15 @@ class ApiService {
   }
 
   static Future<List<dynamic>> getMedicines() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/medicines/all"),
     );
 
-    final data = jsonDecode(response.body);
-
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final message = data is Map ? data["message"] : null;
-      throw Exception(message?.toString() ?? "Unable to load pharmacy inventory.");
+      throw Exception("Unable to load pharmacy inventory.");
     }
+
+    final data = jsonDecode(response.body);
 
     if (data is! Map || data["medicines"] is! List) {
       throw Exception("The pharmacy inventory response was invalid.");
@@ -989,11 +1111,10 @@ class ApiService {
     return data["medicines"] ?? [];
   }
 
-  static Future<List<dynamic>> findMedicinesByName(
+  static List<dynamic> findMedicinesInCatalog(
+    List<dynamic> allMedicines,
     String medicineName,
-  ) async {
-    final allMedicines = await getMedicines();
-
+  ) {
     final searchName =
         medicineName.trim().replaceAll(RegExp(r"\s+"), " ").toLowerCase();
 
@@ -1001,7 +1122,7 @@ class ApiService {
       return [];
     }
 
-    final matchedMedicines = allMedicines.where((item) {
+    return allMedicines.where((item) {
       if (item is! Map) {
         return false;
       }
@@ -1025,12 +1146,16 @@ class ApiService {
           stock > 0 &&
           (status.isEmpty || status == "available");
     }).toList();
+  }
 
-    return matchedMedicines;
+  static Future<List<dynamic>> findMedicinesByName(
+    String medicineName,
+  ) async {
+    return findMedicinesInCatalog(await getMedicines(), medicineName);
   }
 
   static Future<Map<String, dynamic>> getInventoryStats() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/medicines/stats"),
     );
 
@@ -1084,7 +1209,7 @@ class ApiService {
       return Map<String, dynamic>.from(jsonDecode(response.body));
     }
 
-    final response = await http.put(
+    final response = await _put(
       uri,
       headers: await _getAuthHeaders(),
       body: jsonEncode(fields),
@@ -1095,7 +1220,7 @@ class ApiService {
   static Future<Map<String, dynamic>> deleteMedicine(
     String id,
   ) async {
-    final response = await http.delete(
+    final response = await _delete(
       Uri.parse("$baseUrl/api/medicines/$id"),
       headers: await _getAuthHeaders(),
     );
@@ -1189,7 +1314,7 @@ class ApiService {
         throw Exception("Appointment date is required");
       }
 
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/appointments/available-slots/"
           "${Uri.encodeComponent(doctorId)}/"
@@ -1225,7 +1350,7 @@ class ApiService {
     String patientPhone,
   ) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/appointments/patient/"
           "${Uri.encodeComponent(patientPhone)}",
@@ -1259,7 +1384,7 @@ class ApiService {
         return [];
       }
 
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/appointments/doctor/"
           "${Uri.encodeComponent(doctorId)}",
@@ -1293,7 +1418,7 @@ class ApiService {
       throw Exception("Report reference is missing.");
     }
 
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/appointments/"
         "${Uri.encodeComponent(appointmentId)}/reports/"
@@ -1325,7 +1450,7 @@ class ApiService {
     String id,
   ) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse("$baseUrl/api/appointments/$id"),
       );
 
@@ -1349,7 +1474,7 @@ class ApiService {
     required String id,
     required String status,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/appointments/status/$id",
       ),
@@ -1368,7 +1493,7 @@ class ApiService {
     required String id,
     required String paymentStatus,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/appointments/payment/$id",
       ),
@@ -1388,7 +1513,7 @@ class ApiService {
   static Future<Map<String, dynamic>> collectHospitalVisitPayment({
     required String appointmentId,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse(
         "$baseUrl/api/appointments/payment/collect-at-hospital/"
         "${Uri.encodeComponent(appointmentId)}",
@@ -1414,7 +1539,7 @@ class ApiService {
     required String appointmentId,
     required List<Map<String, String>> slots,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/reconsultations/appointments/"
         "${Uri.encodeComponent(appointmentId)}/offer",
@@ -1437,7 +1562,7 @@ class ApiService {
   }
 
   static Future<List<dynamic>> getPatientReconsultationOffers() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/reconsultations/offers/patient"),
       headers: await _getAuthHeaders(),
     );
@@ -1462,7 +1587,7 @@ class ApiService {
     required String date,
     required String time,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse(
         "$baseUrl/api/reconsultations/offers/"
         "${Uri.encodeComponent(offerId)}/request",
@@ -1491,7 +1616,7 @@ class ApiService {
     required String proposedAppointmentTime,
     required String rescheduleReason,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/appointments/"
         "${Uri.encodeComponent(appointmentId)}/propose-reschedule",
@@ -1523,7 +1648,7 @@ class ApiService {
     required String appointmentId,
     required String response,
   }) async {
-    final result = await http.put(
+    final result = await _put(
       Uri.parse(
         "$baseUrl/api/appointments/"
         "${Uri.encodeComponent(appointmentId)}/respond-reschedule",
@@ -1551,7 +1676,7 @@ class ApiService {
   static Future<Map<String, dynamic>> startConsultation(
     String appointmentId,
   ) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/video-calls/start"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({"appointmentId": appointmentId}),
@@ -1567,7 +1692,7 @@ class ApiService {
 
   static Future<void> registerCallDevice(
       {required String token, required String platform}) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/video-calls/devices"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({"deviceToken": token, "platform": platform}),
@@ -1591,7 +1716,7 @@ class ApiService {
   }
 
   static Future<void> removeCallDevice({required String token}) async {
-    final response = await http.delete(
+    final response = await _delete(
       Uri.parse("$baseUrl/api/video-calls/devices"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({"deviceToken": token}),
@@ -1602,7 +1727,7 @@ class ApiService {
   }
 
   static Future<List<Map<String, dynamic>>> getActiveVideoCalls() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/video-calls/active"),
       headers: await _getAuthHeaders(),
     );
@@ -1621,7 +1746,7 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> acceptVideoCall(String callId) async {
-    final response = await http.post(
+    final response = await _post(
         Uri.parse("$baseUrl/api/video-calls/$callId/accept"),
         headers: await _getAuthHeaders());
     final data = Map<String, dynamic>.from(jsonDecode(response.body));
@@ -1633,7 +1758,7 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> declineVideoCall(String callId) async {
-    final response = await http.post(
+    final response = await _post(
         Uri.parse("$baseUrl/api/video-calls/$callId/decline"),
         headers: await _getAuthHeaders());
     final data = Map<String, dynamic>.from(jsonDecode(response.body));
@@ -1645,7 +1770,7 @@ class ApiService {
   }
 
   static Future<void> endVideoCall(String callId) async {
-    final response = await http.post(
+    final response = await _post(
         Uri.parse("$baseUrl/api/video-calls/$callId/end"),
         headers: await _getAuthHeaders());
     final data = Map<String, dynamic>.from(jsonDecode(response.body));
@@ -1656,7 +1781,7 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> joinVideoCall(String callId) async {
-    final response = await http.post(
+    final response = await _post(
         Uri.parse("$baseUrl/api/video-calls/$callId/join"),
         headers: await _getAuthHeaders());
     final data = Map<String, dynamic>.from(jsonDecode(response.body));
@@ -1670,7 +1795,7 @@ class ApiService {
   static Future<Map<String, dynamic>> joinConsultation(
     String appointmentId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/appointments/"
         "join/$appointmentId",
@@ -1687,7 +1812,7 @@ class ApiService {
     required int uid,
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse(
           "$baseUrl/api/appointments/agora-token",
         ),
@@ -1715,7 +1840,7 @@ class ApiService {
   static Future<Map<String, dynamic>> completeConsultation(
     String appointmentId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/appointments/"
         "complete/$appointmentId",
@@ -1736,7 +1861,7 @@ class ApiService {
     String patientPhone,
   ) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/appointments/ready/"
           "${Uri.encodeComponent(patientPhone)}",
@@ -1768,7 +1893,7 @@ class ApiService {
   static Future<Map<String, dynamic>> getMyProfile({
     required String token,
   }) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/profile/me"),
       headers: {
         "Authorization": "Bearer ${token.trim()}",
@@ -1791,7 +1916,7 @@ class ApiService {
   static Future<Map<String, dynamic>> updateMyProfile({
     required Map<String, dynamic> profile,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse("$baseUrl/api/profile/me"),
       headers: await _getAuthHeaders(),
       body: jsonEncode(profile),
@@ -1862,7 +1987,7 @@ class ApiService {
     required String height,
     required String weight,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/profile/save"),
       headers: {
         "Content-Type": "application/json",
@@ -1884,7 +2009,7 @@ class ApiService {
   static Future<Map<String, dynamic>> getProfile(
     String userId,
   ) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/profile/$userId"),
     );
 
@@ -1898,7 +2023,7 @@ class ApiService {
   static Future<Map<String, dynamic>> getPharmacyOrders(
     String pharmacyId,
   ) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/orders/pharmacy/$pharmacyId",
       ),
@@ -1913,7 +2038,7 @@ class ApiService {
     required String status,
   }) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse(
           "$baseUrl/api/orders/status/$orderId",
         ),
@@ -1938,7 +2063,7 @@ class ApiService {
     required String orderId,
     required String reason,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/orders/return-request/$orderId"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({"reason": reason}),
@@ -1959,7 +2084,7 @@ class ApiService {
     required String decision,
     String note = "",
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse("$baseUrl/api/orders/return-request/$orderId/decision"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({"decision": decision, "note": note}),
@@ -1979,7 +2104,7 @@ class ApiService {
     required String orderId,
     String note = "",
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse("$baseUrl/api/orders/return-request/$orderId/received"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({"note": note}),
@@ -2046,7 +2171,7 @@ class ApiService {
     required String orderId,
   }) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse(
           "$baseUrl/api/orders/delivery-agent/"
           "remove/$orderId",
@@ -2089,7 +2214,7 @@ class ApiService {
     String prescriptionId = "",
     String prescriptionMedicineId = "",
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/cart/add"),
       headers: {
         "Content-Type": "application/json",
@@ -2115,7 +2240,7 @@ class ApiService {
   static Future<List<dynamic>> getCartItems(
     String phone,
   ) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/cart/$phone"),
     );
 
@@ -2127,7 +2252,7 @@ class ApiService {
   static Future<Map<String, dynamic>> deleteCartItem(
     String id,
   ) async {
-    final response = await http.delete(
+    final response = await _delete(
       Uri.parse("$baseUrl/api/cart/$id"),
     );
 
@@ -2137,7 +2262,7 @@ class ApiService {
   static Future<Map<String, dynamic>> increaseCartQuantity(
     String id,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse("$baseUrl/api/cart/increase/$id"),
     );
 
@@ -2147,7 +2272,7 @@ class ApiService {
   static Future<Map<String, dynamic>> decreaseCartQuantity(
     String id,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse("$baseUrl/api/cart/decrease/$id"),
     );
 
@@ -2157,7 +2282,7 @@ class ApiService {
   static Future<Map<String, dynamic>> clearCart(
     String patientPhone,
   ) async {
-    final response = await http.delete(
+    final response = await _delete(
       Uri.parse(
         "$baseUrl/api/cart/clear/$patientPhone",
       ),
@@ -2167,7 +2292,7 @@ class ApiService {
   }
 
   static Future<List<dynamic>> getMyLabTestCart() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/lab-test-cart"),
       headers: await _getAuthHeaders(),
     );
@@ -2187,7 +2312,7 @@ class ApiService {
     required String labId,
     required String testId,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/lab-test-cart"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({"labId": labId, "testId": testId}),
@@ -2206,7 +2331,7 @@ class ApiService {
   static Future<Map<String, dynamic>> removeLabTestFromCart(
     String itemId,
   ) async {
-    final response = await http.delete(
+    final response = await _delete(
       Uri.parse("$baseUrl/api/lab-test-cart/${Uri.encodeComponent(itemId)}"),
       headers: await _getAuthHeaders(),
     );
@@ -2239,7 +2364,7 @@ class ApiService {
     required String paymentMethod,
     required String paymentStatus,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/orders/place"),
       headers: {
         "Content-Type": "application/json",
@@ -2278,7 +2403,7 @@ class ApiService {
     required String prescriptionImage,
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse("$baseUrl/api/orders/prescription"),
         headers: {
           "Content-Type": "application/json",
@@ -2313,7 +2438,7 @@ class ApiService {
     double discount = 0,
   }) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse(
           "$baseUrl/api/orders/prescription/"
           "confirm/$orderId",
@@ -2350,7 +2475,7 @@ class ApiService {
   static Future<List<dynamic>> getPatientMedicineOrders(
     String phone,
   ) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/orders/patient/$phone",
       ),
@@ -2362,7 +2487,7 @@ class ApiService {
   }
 
   static Future<List<dynamic>> getAllMedicineOrders() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/orders/all"),
     );
 
@@ -2377,7 +2502,7 @@ class ApiService {
 
   static Future<List<Map<String, dynamic>>> getLabOrders() async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/lab-orders/all",
         ),
@@ -2416,7 +2541,7 @@ class ApiService {
     required String labId,
     required String labName,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse(
         "$baseUrl/api/sample-collectors/add",
       ),
@@ -2441,7 +2566,7 @@ class ApiService {
     String labId,
   ) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/sample-collectors/lab/$labId",
         ),
@@ -2479,7 +2604,7 @@ class ApiService {
   static Future<Map<String, dynamic>> getLabOrderById(
     String orderId,
   ) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/lab-orders/$orderId",
       ),
@@ -2515,7 +2640,7 @@ class ApiService {
       );
     }
 
-    final response = await http.post(
+    final response = await _post(
       Uri.parse(
         "$baseUrl/api/lab-orders/add",
       ),
@@ -2547,7 +2672,7 @@ class ApiService {
   static Future<Map<String, dynamic>> collectLabCODPayment({
     required String orderId,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/lab-orders/cod/collect/$orderId"),
       headers: await _getAuthHeaders(),
     );
@@ -2567,7 +2692,7 @@ class ApiService {
   static Future<Map<String, dynamic>> acceptLabOrder(
     String orderId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/accept/$orderId",
       ),
@@ -2582,7 +2707,7 @@ class ApiService {
   static Future<Map<String, dynamic>> rejectLabOrder(
     String orderId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/reject/$orderId",
       ),
@@ -2603,7 +2728,7 @@ class ApiService {
     required String patientId,
     String reason = "",
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse("$baseUrl/api/lab-orders/cancel/$orderId"),
       headers: await _getAuthHeaders(),
       body: jsonEncode({
@@ -2634,7 +2759,7 @@ class ApiService {
     required DateTime scheduledAt,
     String reason = "",
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse("$baseUrl/api/lab-orders/reschedule/$orderId"),
       headers: {"Content-Type": "application/json"},
       body: jsonEncode({
@@ -2674,7 +2799,7 @@ class ApiService {
       );
     }
 
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/reschedule/$orderId/decision",
       ),
@@ -2702,7 +2827,7 @@ class ApiService {
     required String collectorName,
     required String collectorPhone,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/assign-collector/$orderId",
       ),
@@ -2722,7 +2847,7 @@ class ApiService {
   static Future<Map<String, dynamic>> collectorOnTheWay(
     String orderId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/"
         "collector-on-the-way/$orderId",
@@ -2743,7 +2868,7 @@ class ApiService {
     String orderId,
   ) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse(
           "$baseUrl/api/lab-orders/"
           "generate-collection-otp/$orderId",
@@ -2766,7 +2891,7 @@ class ApiService {
     String orderId,
   ) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/lab-orders/"
           "collection-otp/$orderId",
@@ -2790,7 +2915,7 @@ class ApiService {
     required String otp,
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse(
           "$baseUrl/api/lab-orders/"
           "verify-collection-otp/$orderId",
@@ -2815,7 +2940,7 @@ class ApiService {
   static Future<Map<String, dynamic>> markSampleCollected(
     String orderId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/"
         "sample-collected/$orderId",
@@ -2831,7 +2956,7 @@ class ApiService {
   static Future<Map<String, dynamic>> markSampleReceived(
     String orderId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/"
         "sample-received/$orderId",
@@ -2847,7 +2972,7 @@ class ApiService {
   static Future<Map<String, dynamic>> startLabTesting(
     String orderId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/"
         "start-testing/$orderId",
@@ -2864,7 +2989,7 @@ class ApiService {
     required String orderId,
     required String status,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/status/$orderId",
       ),
@@ -2896,7 +3021,7 @@ class ApiService {
         );
       }
 
-      final response = await http.put(
+      final response = await _put(
         Uri.parse(
           "$baseUrl/api/lab-orders/report/$orderId",
         ),
@@ -2930,7 +3055,7 @@ class ApiService {
     required String phone,
     required String oneSignalId,
   }) async {
-    await http.put(
+    await _put(
       Uri.parse(
         "$baseUrl/api/auth/update-onesignal",
       ),
@@ -2951,7 +3076,7 @@ class ApiService {
   static Future<Map<String, dynamic>> savePrescription({
     required Map<String, dynamic> prescription,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse(
         "$baseUrl/api/prescriptions/save",
       ),
@@ -2965,7 +3090,7 @@ class ApiService {
   }
 
   static Future<List<Map<String, dynamic>>> getDoctorPrescriptionTemplates() async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse("$baseUrl/api/prescriptions/templates"),
       headers: await _getAuthHeaders(),
     );
@@ -2987,7 +3112,7 @@ class ApiService {
   static Future<Map<String, dynamic>> createDoctorPrescriptionTemplate({
     required Map<String, dynamic> template,
   }) async {
-    final response = await http.post(
+    final response = await _post(
       Uri.parse("$baseUrl/api/prescriptions/templates"),
       headers: await _getAuthHeaders(),
       body: jsonEncode(template),
@@ -3005,7 +3130,7 @@ class ApiService {
     required String templateId,
     required Map<String, dynamic> template,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/prescriptions/templates/${Uri.encodeComponent(templateId)}",
       ),
@@ -3022,7 +3147,7 @@ class ApiService {
   }
 
   static Future<void> deleteDoctorPrescriptionTemplate(String templateId) async {
-    final response = await http.delete(
+    final response = await _delete(
       Uri.parse("$baseUrl/api/prescriptions/templates/${Uri.encodeComponent(templateId)}"),
       headers: await _getAuthHeaders(),
     );
@@ -3037,7 +3162,7 @@ class ApiService {
   static Future<List<dynamic>> getPatientPrescriptions(
     String patientId,
   ) async {
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/prescriptions/patient/$patientId",
       ),
@@ -3049,7 +3174,7 @@ class ApiService {
   static Future<Map<String, dynamic>> sendPrescription(
     String prescriptionId,
   ) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/prescriptions/send/$prescriptionId",
       ),
@@ -3101,7 +3226,7 @@ class ApiService {
       debugPrint("SERVICE ID = $serviceId");
       debugPrint("================================");
 
-      final response = await http.post(
+      final response = await _post(
         Uri.parse(
           "$baseUrl/api/payment/create-order",
         ),
@@ -3169,7 +3294,7 @@ class ApiService {
       );
       debugPrint("================================");
 
-      final response = await http.post(
+      final response = await _post(
         Uri.parse(
           "$baseUrl/api/payment/verify-payment",
         ),
@@ -3232,7 +3357,7 @@ class ApiService {
         );
       }
 
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/payment/qr-status/"
           "${Uri.encodeComponent(paymentRecordId)}",
@@ -3289,7 +3414,7 @@ class ApiService {
         );
       }
 
-      final response = await http.post(
+      final response = await _post(
         Uri.parse(
           "$baseUrl/api/payment/close-qr",
         ),
@@ -3344,7 +3469,7 @@ class ApiService {
 
   static Future<Map<String, dynamic>> getPaymentHistory() async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse("$baseUrl/api/payment/history"),
         headers: await _getAuthHeaders(),
       );
@@ -3371,7 +3496,7 @@ class ApiService {
   static Future<Map<String, dynamic>> getPaymentDetails(
       String paymentId) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse("$baseUrl/api/payment/detail/$paymentId"),
         headers: await _getAuthHeaders(),
       );
@@ -3404,7 +3529,7 @@ class ApiService {
     required String orderId,
   }) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse(
           "$baseUrl/api/orders/cod/collect/$orderId",
         ),
@@ -3442,7 +3567,7 @@ class ApiService {
     bool isDefault = false,
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse("$baseUrl/api/addresses/add"),
         headers: {
           "Content-Type": "application/json",
@@ -3476,7 +3601,7 @@ class ApiService {
     String userId,
   ) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/addresses/"
           "${Uri.encodeComponent(userId)}",
@@ -3550,7 +3675,7 @@ class ApiService {
         body["isDefault"] = isDefault;
       }
 
-      final response = await http.put(
+      final response = await _put(
         Uri.parse(
           "$baseUrl/api/addresses/"
           "${Uri.encodeComponent(userId)}/"
@@ -3578,7 +3703,7 @@ class ApiService {
     required String addressId,
   }) async {
     try {
-      final response = await http.delete(
+      final response = await _delete(
         Uri.parse(
           "$baseUrl/api/addresses/"
           "${Uri.encodeComponent(userId)}/"
@@ -3605,7 +3730,7 @@ class ApiService {
     required String addressId,
   }) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse(
           "$baseUrl/api/addresses/"
           "${Uri.encodeComponent(userId)}/"
@@ -3647,7 +3772,7 @@ class ApiService {
     required String description,
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse("$baseUrl/api/labs/tests/add"),
         headers: await _getAuthHeaders(),
         body: jsonEncode({
@@ -3677,7 +3802,7 @@ class ApiService {
 
   static Future<List<Map<String, dynamic>>> getLabTests() async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse("$baseUrl/api/labs/tests/all"),
       );
 
@@ -3711,7 +3836,7 @@ class ApiService {
     String labId,
   ) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/labs/tests/lab/"
           "${Uri.encodeComponent(labId)}",
@@ -3754,7 +3879,7 @@ class ApiService {
     required String description,
   }) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse("$baseUrl/api/labs/tests/$id"),
         headers: await _getAuthHeaders(),
         body: jsonEncode({
@@ -3782,7 +3907,7 @@ class ApiService {
     String id,
   ) async {
     try {
-      final response = await http.delete(
+      final response = await _delete(
         Uri.parse("$baseUrl/api/labs/tests/$id"),
         headers: await _getAuthHeaders(),
       );
@@ -3802,7 +3927,7 @@ class ApiService {
     String id,
   ) async {
     try {
-      final response = await http.put(
+      final response = await _put(
         Uri.parse(
           "$baseUrl/api/labs/tests/toggle/$id",
         ),
@@ -3833,7 +3958,7 @@ class ApiService {
     required String orderId,
   }) async {
     try {
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/orders/delivery-otp/$orderId",
         ),
@@ -3873,7 +3998,7 @@ class ApiService {
     required String orderId,
     required String otp,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/orders/delivery-otp/$orderId",
       ),
@@ -3904,7 +4029,7 @@ class ApiService {
     try {
       final encodedPhone = Uri.encodeComponent(pharmacyPhone);
 
-      final response = await http.get(
+      final response = await _get(
         Uri.parse(
           "$baseUrl/api/pharmacies/"
           "$encodedPhone/delivery-partners",
@@ -3940,7 +4065,7 @@ class ApiService {
     try {
       final encodedPhone = Uri.encodeComponent(pharmacyPhone);
 
-      final response = await http.post(
+      final response = await _post(
         Uri.parse(
           "$baseUrl/api/pharmacies/"
           "$encodedPhone/delivery-partners",
@@ -3979,7 +4104,7 @@ class ApiService {
 
       final encodedPartnerId = Uri.encodeComponent(partnerId);
 
-      final response = await http.delete(
+      final response = await _delete(
         Uri.parse(
           "$baseUrl/api/pharmacies/"
           "$encodedPhone/delivery-partners/"
@@ -4107,7 +4232,7 @@ class ApiService {
     required String patientPhone,
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse("$baseUrl/api/payment/verify-doctor-payment"),
         headers: await _getAuthHeaders(),
         body: jsonEncode({
@@ -4150,7 +4275,7 @@ class ApiService {
     required String patientPhone,
   }) async {
     try {
-      final response = await http.post(
+      final response = await _post(
         Uri.parse("$baseUrl/api/payment/cancel-doctor-order"),
         headers: await _getAuthHeaders(),
         body: jsonEncode({
@@ -4189,7 +4314,7 @@ class ApiService {
     required DateTime scheduledAt,
     required String reason,
   }) async {
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/reschedule/$orderId/propose",
       ),
@@ -4246,7 +4371,7 @@ class ApiService {
       );
     }
 
-    final response = await http.put(
+    final response = await _put(
       Uri.parse(
         "$baseUrl/api/lab-orders/reschedule/"
         "${Uri.encodeComponent(orderId)}/respond",
@@ -4285,7 +4410,7 @@ class ApiService {
       throw ArgumentError("Lab order ID is required.");
     }
 
-    final response = await http.get(
+    final response = await _get(
       Uri.parse(
         "$baseUrl/api/lab-orders/"
         "${Uri.encodeComponent(orderId)}",

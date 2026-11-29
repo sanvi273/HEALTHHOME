@@ -86,15 +86,32 @@ class _PatientMainContentState
     extends State<_PatientMainContent> {
   int _selectedIndex = 0;
 
-  final List<Widget> _pages = const [
-    PatientDashboard(),
-    DoctorsListPage(),
-    PharmacyPage(),
-    LabHomePage(),
-    ProfilePage(),
-  ];
+  final List<Widget?> _pages = List.filled(5, null);
+
+  @override
+  void initState() {
+    super.initState();
+    _pages[0] = _createPage(0);
+  }
+
+  Widget _createPage(int index) {
+    switch (index) {
+      case 1:
+        return const DoctorsListPage();
+      case 2:
+        return const PharmacyPage();
+      case 3:
+        return const LabHomePage();
+      case 4:
+        return const ProfilePage();
+      case 0:
+      default:
+        return const PatientDashboard();
+    }
+  }
 
   void _onItemTapped(int index) {
+    _pages[index] ??= _createPage(index);
     setState(() {
       _selectedIndex = index;
     });
@@ -103,7 +120,19 @@ class _PatientMainContentState
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: _pages[_selectedIndex],
+      body: SizedBox.expand(
+        child: Stack(
+          children: [
+            for (var i = 0; i < _pages.length; i++)
+              if (_pages[i] != null)
+                Offstage(
+                  key: ValueKey(i),
+                  offstage: i != _selectedIndex,
+                  child: _pages[i]!,
+                ),
+          ],
+        ),
+      ),
 
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,

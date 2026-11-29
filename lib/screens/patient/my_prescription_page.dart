@@ -612,6 +612,7 @@ class _MyPrescriptionPageState
       // ========================================================
 
       final List<Map<String, dynamic>> medicinesToAdd = [];
+      final allMedicines = await ApiService.getMedicines();
 
       for (final medicine in selected) {
         final medicineName =
@@ -624,7 +625,8 @@ class _MyPrescriptionPageState
         }
 
         final matches =
-            await ApiService.findMedicinesByName(
+            ApiService.findMedicinesInCatalog(
+          allMedicines,
           medicineName,
         );
 
