@@ -57,68 +57,15 @@ class _PatientReviewsPageState extends State<PatientReviewsPage> {
   }
 
   Future<void> _writeReview(Map<String, dynamic> item) async {
-    var selectedRating = 5;
-    final controller = TextEditingController();
     final result = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.white,
       showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            22,
-            8,
-            22,
-            MediaQuery.viewInsetsOf(context).bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text("Review ${item['providerName'] ?? 'provider'}",
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 12),
-              const Text("How was your experience?"),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(5, (index) => IconButton(
-                  onPressed: () => setSheetState(() => selectedRating = index + 1),
-                  icon: Icon(
-                    index < selectedRating ? Icons.star_rounded : Icons.star_border_rounded,
-                    color: Colors.amber,
-                    size: 36,
-                  ),
-                )),
-              ),
-              TextField(
-                controller: controller,
-                maxLength: 600,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  labelText: "Your review (optional)",
-                  hintText: "Share what went well or what could be better",
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(sheetContext, {
-                    "rating": selectedRating,
-                    "review": controller.text.trim(),
-                  }),
-                  child: const Text("Submit review"),
-                ),
-              ),
-            ],
-          ),
-        ),
+      builder: (_) => _ReviewSheet(
+        providerName: item['providerName']?.toString() ?? 'provider',
       ),
     );
-    controller.dispose();
     if (result == null || !mounted) return;
 
     try {
@@ -137,7 +84,7 @@ class _PatientReviewsPageState extends State<PatientReviewsPage> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Unable to submit review: $e")),
+        SnackBar(content: Text("Unable to submit review: ${_reviewErrorMessage(e)}")),
       );
     }
   }
@@ -221,6 +168,87 @@ class _PatientReviewsPageState extends State<PatientReviewsPage> {
                         },
                       ),
                     ),
+    );
+  }
+}
+
+class _ReviewSheet extends StatefulWidget {
+  final String providerName;
+
+  const _ReviewSheet({required this.providerName});
+
+  @override
+  State<_ReviewSheet> createState() => _ReviewSheetState();
+}
+
+class _ReviewSheetState extends State<_ReviewSheet> {
+  late final TextEditingController _controller;
+  int _selectedRating = 5;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        22,
+        8,
+        22,
+        MediaQuery.viewInsetsOf(context).bottom + 24,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text("Review ${widget.providerName}",
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 12),
+          const Text("How was your experience?"),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: List.generate(5, (index) => IconButton(
+              onPressed: () => setState(() => _selectedRating = index + 1),
+              icon: Icon(
+                index < _selectedRating ? Icons.star_rounded : Icons.star_border_rounded,
+                color: Colors.amber,
+                size: 36,
+              ),
+            )),
+          ),
+          TextField(
+            controller: _controller,
+            maxLength: 600,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              labelText: "Your review (optional)",
+              hintText: "Share what went well or what could be better",
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, {
+                "rating": _selectedRating,
+                "review": _controller.text.trim(),
+              }),
+              child: const Text("Submit review"),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
