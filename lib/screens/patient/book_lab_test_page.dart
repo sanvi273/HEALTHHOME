@@ -253,16 +253,17 @@ class _BookLabTestPageState extends State<BookLabTestPage> {
     }
 
     try {
-      final List<Map<String, dynamic>> result = [];
-
-      for (final lab in labs) {
+      // Fetch every laboratory's tests at the same time instead of one
+      // after another; results keep the original lab order.
+      Future<List<Map<String, dynamic>>> testsForLab(dynamic lab) async {
         final labId = lab["_id"]?.toString() ?? "";
         final labName = lab["name"]?.toString() ?? "laboratory".tr();
 
-        if (labId.isEmpty) continue;
+        if (labId.isEmpty) return const <Map<String, dynamic>>[];
 
         try {
           final tests = await ApiService.getLabTestsByLab(labId);
+          final labTestsForLab = <Map<String, dynamic>>[];
 
           for (final rawTest in tests) {
             final test = Map<String, dynamic>.from(rawTest);
@@ -276,14 +277,21 @@ class _BookLabTestPageState extends State<BookLabTestPage> {
             test["labProfileImageUrl"] =
                 (lab["profileImageUrl"] ?? lab["image"] ?? "").toString();
 
-            result.add(test);
+            labTestsForLab.add(test);
           }
+          return labTestsForLab;
         } catch (e) {
           debugPrint(
             "LOAD TESTS FOR LAB $labId ERROR = $e",
           );
+          return const <Map<String, dynamic>>[];
         }
       }
+
+      final perLab = await Future.wait(labs.map(testsForLab));
+      final List<Map<String, dynamic>> result = [
+        for (final labTestsForLab in perLab) ...labTestsForLab,
+      ];
 
       allAvailableTests = result;
 
