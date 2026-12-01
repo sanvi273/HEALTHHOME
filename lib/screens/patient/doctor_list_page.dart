@@ -318,7 +318,7 @@ class _DoctorsListPageState extends State<DoctorsListPage> {
                                             const SizedBox(height: 5),
 
                                             Text(
-                                              "${doctor["experience"] ?? "0"} ${"yearsExperience".tr()}",
+                                              "${doctor["experience"] ?? "0"} ${(doctor["experience"]?.toString().trim() == "1" ? "yearExperience" : "yearsExperience").tr()}",
                                             ),
 
                                             Text(

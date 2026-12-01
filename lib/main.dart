@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -26,6 +27,13 @@ import 'professional_verification_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Many screens debugPrint API bodies, phone numbers and OTP results. Keep
+  // that output in debug/profile builds only; release logcat is readable by
+  // anyone with USB debugging access to the device.
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
 
   // ====================================================
   // EASY LOCALIZATION
@@ -58,6 +66,9 @@ Future<void> main() async {
       path: 'lib/l10n',
 
       fallbackLocale: const Locale('en'),
+
+      // Show English instead of a raw key when a Hindi/Gujarati text is missing.
+      useFallbackTranslations: true,
 
       startLocale: const Locale('en'),
 

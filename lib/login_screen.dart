@@ -46,6 +46,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
   final TextEditingController otpController = TextEditingController();
 
+  // Admin signs in with email/phone + password instead of phone OTP.
+  final TextEditingController adminIdentifierController =
+      TextEditingController();
+  final TextEditingController adminPasswordController =
+      TextEditingController();
+  bool hideAdminPassword = true;
+
+  bool get _isAdmin => widget.role.trim().toLowerCase() == "admin";
+
   final TextEditingController nameController = TextEditingController();
 
   // ================= ADDRESS CONTROLLERS =================
@@ -76,6 +85,11 @@ class _LoginScreenState extends State<LoginScreen> {
   PhoneOtpChallenge? phoneOtpChallenge;
   int? otpResendToken;
   int otpRequestGeneration = 0;
+  // Client-side throttle for SMS requests. Repeated sends from one device are
+  // what make Firebase return too-many-requests (Android error 17010).
+  DateTime? otpRequestBlockedUntil;
+  static const Duration _otpResendCooldown = Duration(seconds: 60);
+  static const Duration _otpTooManyRequestsBackoff = Duration(minutes: 15);
   String? otpPhoneNumber;
   String? verifiedFirebaseIdToken;
   String? verifiedPhoneNumber;
@@ -87,6 +101,9 @@ class _LoginScreenState extends State<LoginScreen> {
     phoneController.dispose();
 
     otpController.dispose();
+
+    adminIdentifierController.dispose();
+    adminPasswordController.dispose();
 
     nameController.dispose();
 
@@ -348,6 +365,57 @@ class _LoginScreenState extends State<LoginScreen> {
                 // ================= PHONE =========================
                 // =================================================
 
+                if (_isAdmin) ...[
+                  buildField(
+                    controller: adminIdentifierController,
+                    hint: "Admin email or phone",
+                    icon: Icons.admin_panel_settings_outlined,
+                    keyboardType: TextInputType.emailAddress,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: TextField(
+                      controller: adminPasswordController,
+                      obscureText: hideAdminPassword,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      onSubmitted: (_) {
+                        if (!isLoading) _handleAdminLogin();
+                      },
+                      decoration: InputDecoration(
+                        hintText: "Password",
+                        prefixIcon: const Icon(
+                          Icons.lock_outline,
+                          color: Color(0xff00C2CB),
+                        ),
+                        suffixIcon: IconButton(
+                          tooltip: hideAdminPassword
+                              ? "Show password"
+                              : "Hide password",
+                          icon: Icon(
+                            hideAdminPassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () => setState(
+                            () => hideAdminPassword = !hideAdminPassword,
+                          ),
+                        ),
+                        filled: true,
+                        fillColor: const Color(0xffF5F7FB),
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 20,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+
+                if (!_isAdmin)
                 buildField(
                   controller: phoneController,
                   hint: "mobileNumber".tr(),
@@ -357,7 +425,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   onChanged: _handlePhoneChanged,
                 ),
 
-                if (phoneOtpChallenge != null && verifiedFirebaseIdToken == null) ...[
+                if (!_isAdmin &&
+                    phoneOtpChallenge != null &&
+                    verifiedFirebaseIdToken == null) ...[
                   buildField(
                     controller: otpController,
                     hint: "enterOtp".tr(),
@@ -379,7 +449,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                   ),
                 ],
-                if (phoneOtpChallenge != null || verifiedFirebaseIdToken != null)
+                if (!_isAdmin &&
+                    (phoneOtpChallenge != null ||
+                        verifiedFirebaseIdToken != null))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 20),
                     child: Text(
@@ -414,7 +486,11 @@ class _LoginScreenState extends State<LoginScreen> {
                             // LOGIN / SIGNUP → EXISTING FLOW
                             // =================================================
 
-                            await handleSubmit();
+                            if (_isAdmin) {
+                              await _handleAdminLogin();
+                            } else {
+                              await handleSubmit();
+                            }
                           },
                     child: isLoading
                         ? const SizedBox(
@@ -426,7 +502,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           )
                         : Text(
-                            _buttonLabel.tr(),
+                            _isAdmin ? "login".tr() : _buttonLabel.tr(),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 20,
@@ -518,6 +594,8 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _setLoginMode(bool value) {
+    // Admin has no sign-up; admin accounts come only from the server .env.
+    if (_isAdmin && !value) return;
     if (isLogin == value) return;
     otpRequestGeneration++;
     setState(() {
@@ -544,6 +622,22 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _requestOtp(String e164Phone, {bool resend = false}) async {
+    final blockedUntil = otpRequestBlockedUntil;
+    if (blockedUntil != null && DateTime.now().isBefore(blockedUntil)) {
+      final seconds = blockedUntil.difference(DateTime.now()).inSeconds + 1;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Please wait $seconds seconds before requesting another OTP.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    // Block immediately so double taps cannot send two SMS requests.
+    otpRequestBlockedUntil = DateTime.now().add(_otpResendCooldown);
     final generation = ++otpRequestGeneration;
     try {
       final challenge = await PhoneAuthService.sendCode(
@@ -561,6 +655,11 @@ class _LoginScreenState extends State<LoginScreen> {
         otpController.clear();
       });
     } catch (error) {
+      otpRequestBlockedUntil = error is FirebaseAuthException &&
+              error.code == 'too-many-requests'
+          ? DateTime.now().add(_otpTooManyRequestsBackoff)
+          // Let the user correct a bad number or retry a network failure.
+          : null;
       _showAuthError(error);
     }
   }
@@ -795,6 +894,61 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     if (!mounted) return;
+
+    await _finishSuccessfulLogin(response);
+  }
+
+  // =========================================================
+  // ================== ADMIN PASSWORD LOGIN =================
+  // =========================================================
+
+  Future<void> _handleAdminLogin() async {
+    final identifier = adminIdentifierController.text.trim();
+    final password = adminPasswordController.text;
+    if (identifier.isEmpty || password.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Enter your admin email or phone and password."),
+        ),
+      );
+      return;
+    }
+
+    setState(() => isLoading = true);
+    try {
+      final response = await ApiService.adminLogin(
+        identifier: identifier,
+        password: password,
+      );
+      if (!mounted) return;
+      if (response["success"] != true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              response["message"]?.toString() ?? "loginFailed".tr(),
+            ),
+          ),
+        );
+        return;
+      }
+      adminPasswordController.clear();
+      await _finishSuccessfulLogin(response);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Unable to sign in right now. Please try again."),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  // Shared by phone-OTP login and admin password login once the server has
+  // accepted the sign-in and returned a token and user.
+  Future<void> _finishSuccessfulLogin(Map<String, dynamic> response) async {
+    final prefs = await SharedPreferences.getInstance();
 
     // ================= GET USER DATA =================
 

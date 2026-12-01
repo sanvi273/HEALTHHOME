@@ -30,6 +30,7 @@ class ApiService {
     // Injecting a client means a new flow/session, so cached terms must not leak.
     _termsCache.clear();
     _termsValidationCache.clear();
+    _termsInFlight.clear();
   }
 
   // One long-lived client reuses connections across every request.
@@ -87,6 +88,25 @@ class ApiService {
   static final Map<String, _CacheEntry<Map<String, dynamic>>>
       _termsValidationCache = {};
   static final Map<String, _CacheEntry<List<dynamic>>> _doctorsCache = {};
+  static final Map<String, Future<Map<String, dynamic>>> _termsInFlight = {};
+
+  static const List<String> _termsRoles = [
+    "patient",
+    "doctor",
+    "laboratory",
+    "pharmacy",
+  ];
+
+  // Starts loading every role's terms in the background. The hosted backend
+  // can take a long time to answer its first request after being idle, so
+  // doing this while onboarding is visible wakes it up and fills the cache
+  // before the user opens the Terms screen. Failures are ignored here; the
+  // Terms screen retries and shows its own error.
+  static void prefetchTerms() {
+    for (final role in _termsRoles) {
+      getCurrentTerms(role).ignore();
+    }
+  }
 
   // ============================================================
   // BASE URL
@@ -140,6 +160,9 @@ class ApiService {
       "Authorization": "Bearer ${token.trim()}",
     };
   }
+
+  // Public wrapper for screens that download protected files directly.
+  static Future<Map<String, String>> authHeaders() => _getAuthHeaders();
 
   // The signed-in JWT contains the MongoDB User ObjectId. Do not use a phone
   // number where backend APIs expect a user ID.
@@ -210,6 +233,26 @@ class ApiService {
       return cached.value;
     }
 
+    // Reuse a request that is already running (for example the onboarding
+    // prefetch) instead of waiting for a second one.
+    final inFlight = _termsInFlight[cacheKey];
+    if (!forceRefresh && inFlight != null) {
+      return inFlight;
+    }
+
+    final request = _fetchCurrentTerms(cacheKey);
+    _termsInFlight[cacheKey] = request;
+    request.whenComplete(() {
+      if (identical(_termsInFlight[cacheKey], request)) {
+        _termsInFlight.remove(cacheKey);
+      }
+    }).ignore();
+    return request;
+  }
+
+  static Future<Map<String, dynamic>> _fetchCurrentTerms(
+    String cacheKey,
+  ) async {
     final response = await termsClient.get(Uri.parse(
       "$baseUrl/api/terms/${Uri.encodeComponent(cacheKey)}/current",
     )).timeout(_requestTimeout);
@@ -357,6 +400,40 @@ class ApiService {
     );
 
     return Map<String, dynamic>.from(jsonDecode(response.body));
+  }
+
+  // Admin accounts sign in with email/phone + password (no OTP).
+  static Future<Map<String, dynamic>> adminLogin({
+    required String identifier,
+    required String password,
+  }) async {
+    final response = await _post(
+      Uri.parse("$baseUrl/api/auth/admin/login"),
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: jsonEncode({
+        "identifier": identifier.trim(),
+        "password": password,
+      }),
+    );
+
+    Object? decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } on FormatException {
+      decoded = null;
+    }
+    if (decoded is Map) {
+      return Map<String, dynamic>.from(decoded);
+    }
+    // A non-JSON reply (e.g. 404 HTML) means the server has no admin login.
+    return {
+      "success": false,
+      "message": response.statusCode == 404
+          ? "Admin login is not available on the server yet. Deploy the latest backend."
+          : "Unable to sign in right now. Please try again.",
+    };
   }
 
   // ============================================================
@@ -703,7 +780,7 @@ class ApiService {
   }) async {
     final response = await _put(
       Uri.parse('$baseUrl/api/doctors/availability/$doctorId'),
-      headers: {'Content-Type': 'application/json'},
+      headers: await _getAuthHeaders(),
       body: jsonEncode({'isAvailable': isAvailable}),
     );
 
@@ -1452,6 +1529,7 @@ class ApiService {
     try {
       final response = await _get(
         Uri.parse("$baseUrl/api/appointments/$id"),
+        headers: await _getAuthHeaders(),
       );
 
       final data = jsonDecode(response.body);
@@ -1497,9 +1575,7 @@ class ApiService {
       Uri.parse(
         "$baseUrl/api/appointments/payment/$id",
       ),
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: await _getAuthHeaders(),
       body: jsonEncode({
         "paymentStatus": paymentStatus,
       }),
@@ -1621,7 +1697,7 @@ class ApiService {
         "$baseUrl/api/appointments/"
         "${Uri.encodeComponent(appointmentId)}/propose-reschedule",
       ),
-      headers: {"Content-Type": "application/json"},
+      headers: await _getAuthHeaders(),
       body: jsonEncode({
         "proposedAppointmentDate": proposedAppointmentDate,
         "proposedAppointmentTime": proposedAppointmentTime,
@@ -1653,7 +1729,7 @@ class ApiService {
         "$baseUrl/api/appointments/"
         "${Uri.encodeComponent(appointmentId)}/respond-reschedule",
       ),
-      headers: {"Content-Type": "application/json"},
+      headers: await _getAuthHeaders(),
       body: jsonEncode({"response": response}),
     );
 
@@ -1800,6 +1876,7 @@ class ApiService {
         "$baseUrl/api/appointments/"
         "join/$appointmentId",
       ),
+      headers: await _getAuthHeaders(),
     );
 
     return Map<String, dynamic>.from(
@@ -1866,6 +1943,7 @@ class ApiService {
           "$baseUrl/api/appointments/ready/"
           "${Uri.encodeComponent(patientPhone)}",
         ),
+        headers: await _getAuthHeaders(),
       );
 
       if (response.statusCode != 200) {
@@ -2479,6 +2557,7 @@ class ApiService {
       Uri.parse(
         "$baseUrl/api/orders/patient/$phone",
       ),
+      headers: await _getAuthHeaders(),
     );
 
     final data = jsonDecode(response.body);
@@ -2506,6 +2585,7 @@ class ApiService {
         Uri.parse(
           "$baseUrl/api/lab-orders/all",
         ),
+        headers: await _getAuthHeaders(),
       );
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -2608,6 +2688,7 @@ class ApiService {
       Uri.parse(
         "$baseUrl/api/lab-orders/$orderId",
       ),
+      headers: await _getAuthHeaders(),
     );
 
     return Map<String, dynamic>.from(
@@ -3059,9 +3140,7 @@ class ApiService {
       Uri.parse(
         "$baseUrl/api/auth/update-onesignal",
       ),
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: await _getAuthHeaders(),
       body: jsonEncode({
         "phone": phone,
         "oneSignalId": oneSignalId,
@@ -3080,9 +3159,7 @@ class ApiService {
       Uri.parse(
         "$baseUrl/api/prescriptions/save",
       ),
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: await _getAuthHeaders(),
       body: jsonEncode(prescription),
     );
 
@@ -3166,9 +3243,20 @@ class ApiService {
       Uri.parse(
         "$baseUrl/api/prescriptions/patient/$patientId",
       ),
+      headers: await _getAuthHeaders(),
     );
 
-    return jsonDecode(response.body);
+    final data = jsonDecode(response.body);
+    if (response.statusCode >= 200 &&
+        response.statusCode < 300 &&
+        data is List) {
+      return data;
+    }
+    throw Exception(
+      data is Map
+          ? (data["message"] ?? "Unable to load prescriptions")
+          : "Unable to load prescriptions",
+    );
   }
 
   static Future<Map<String, dynamic>> sendPrescription(
@@ -3178,9 +3266,7 @@ class ApiService {
       Uri.parse(
         "$baseUrl/api/prescriptions/send/$prescriptionId",
       ),
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: await _getAuthHeaders(),
     );
 
     return jsonDecode(response.body);
@@ -3197,6 +3283,7 @@ class ApiService {
       await Dio().download(
         "$baseUrl/api/prescriptions/pdf/$prescriptionId",
         filePath,
+        options: Options(headers: await _getAuthHeaders()),
       );
 
       await OpenFilex.open(filePath);
@@ -3362,6 +3449,7 @@ class ApiService {
           "$baseUrl/api/payment/qr-status/"
           "${Uri.encodeComponent(paymentRecordId)}",
         ),
+        headers: await _getAuthHeaders(),
       );
 
       debugPrint("================================");
@@ -3418,9 +3506,7 @@ class ApiService {
         Uri.parse(
           "$baseUrl/api/payment/close-qr",
         ),
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: await _getAuthHeaders(),
         body: jsonEncode({
           "paymentRecordId": paymentRecordId,
         }),
@@ -3569,9 +3655,7 @@ class ApiService {
     try {
       final response = await _post(
         Uri.parse("$baseUrl/api/addresses/add"),
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: await _getAuthHeaders(),
         body: jsonEncode({
           "userId": userId,
           "label": label,
@@ -3606,9 +3690,7 @@ class ApiService {
           "$baseUrl/api/addresses/"
           "${Uri.encodeComponent(userId)}",
         ),
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: await _getAuthHeaders(),
       );
 
       return Map<String, dynamic>.from(
@@ -3681,9 +3763,7 @@ class ApiService {
           "${Uri.encodeComponent(userId)}/"
           "${Uri.encodeComponent(addressId)}",
         ),
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: await _getAuthHeaders(),
         body: jsonEncode(body),
       );
 
@@ -3709,9 +3789,7 @@ class ApiService {
           "${Uri.encodeComponent(userId)}/"
           "${Uri.encodeComponent(addressId)}",
         ),
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: await _getAuthHeaders(),
       );
 
       return Map<String, dynamic>.from(
@@ -3737,9 +3815,7 @@ class ApiService {
           "default/"
           "${Uri.encodeComponent(addressId)}",
         ),
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: await _getAuthHeaders(),
         body: jsonEncode({
           "userId": userId,
         }),
@@ -3962,6 +4038,7 @@ class ApiService {
         Uri.parse(
           "$baseUrl/api/orders/delivery-otp/$orderId",
         ),
+        headers: await _getAuthHeaders(),
       );
 
       debugPrint("================================");
@@ -3969,9 +4046,6 @@ class ApiService {
       debugPrint("ORDER ID = $orderId");
       debugPrint(
         "STATUS = ${response.statusCode}",
-      );
-      debugPrint(
-        "BODY = ${response.body}",
       );
       debugPrint("================================");
 

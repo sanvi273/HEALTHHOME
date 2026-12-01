@@ -157,7 +157,7 @@ class _LabCartPageState extends State<LabCartPage> {
         prescriptionImage: "",
         tests: widget.selectedTests,
         collectionMode: collectionMode,
-        bookingType: "test".tr(),
+        bookingType: "TEST",
         paymentMethod: _paymentMethod,
       );
 

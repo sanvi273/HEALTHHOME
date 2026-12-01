@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
 
 import '../role_selection_screen.dart';
+import '../services/api_service.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -16,6 +17,13 @@ class _OnboardingScreenState
 
   final PageController _controller =
       PageController();
+
+  @override
+  void initState() {
+    super.initState();
+    // Load the Terms documents while the user reads onboarding.
+    ApiService.prefetchTerms();
+  }
 
   @override
   Widget build(BuildContext context) {

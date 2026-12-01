@@ -2115,7 +2115,7 @@ class _BookLabTestPageState extends State<BookLabTestPage> {
         collectionMode: collectionMode == "visitLaboratory".tr()
             ? "Visit Laboratory"
             : "Home Collection",
-        bookingType: "test".tr(),
+        bookingType: "TEST",
         paymentMethod: _labPaymentMethod,
       );
 

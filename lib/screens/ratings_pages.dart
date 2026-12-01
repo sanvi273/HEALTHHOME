@@ -68,22 +68,26 @@ class _PatientReviewsPageState extends State<PatientReviewsPage> {
     );
     if (result == null || !mounted) return;
 
+    final rating = result["rating"] is int
+        ? result["rating"] as int
+        : int.tryParse(result["rating"]?.toString() ?? '') ?? 5;
+
     try {
       await ApiService.submitRating(
-        entityType: item["entityType"].toString(),
-        targetId: item["targetId"].toString(),
-        transactionId: item["transactionId"].toString(),
-        rating: result["rating"] as int,
+        entityType: item["entityType"]?.toString() ?? "",
+        targetId: item["targetId"]?.toString() ?? "",
+        transactionId: item["transactionId"]?.toString() ?? "",
+        rating: rating,
         review: result["review"]?.toString() ?? "",
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         const SnackBar(content: Text("Thanks for sharing your review.")),
       );
       await loadReviews();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text("Unable to submit review: ${_reviewErrorMessage(e)}")),
       );
     }

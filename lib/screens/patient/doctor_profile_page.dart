@@ -29,8 +29,11 @@ class DoctorProfilePage extends StatelessWidget {
     final String specialization =
         doctor["specialization"]?.toString() ?? "";
 
-    final String experience =
-        doctor["experience"]?.toString() ?? "N/A";
+    final String rawExperience =
+        doctor["experience"]?.toString().trim() ?? "";
+    final String experience = rawExperience.isEmpty
+        ? "N/A"
+        : "$rawExperience ${(rawExperience == "1" ? "yearExperience" : "yearsExperience").tr()}";
 
     final String hospital =
         doctor["hospital"]?.toString() ?? "N/A";

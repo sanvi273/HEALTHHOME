@@ -943,6 +943,7 @@ class _MyPrescriptionPageState
       await Dio().download(
         url,
         filePath,
+        options: Options(headers: await ApiService.authHeaders()),
       );
 
       return File(filePath);
