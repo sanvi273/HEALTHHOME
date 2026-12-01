@@ -656,7 +656,10 @@ class _LoginScreenState extends State<LoginScreen> {
         'quota-exceeded' => 'SMS quota is unavailable. Check Firebase billing/quota or try again later.',
         'billing-not-enabled' => 'Cloud Billing is not enabled for the Firebase project. SMS sign-in cannot work until billing is linked.',
         'network-request-failed' => 'Check your internet connection and try again.',
-        'app-not-authorized' => 'Phone sign-in is not configured for this app in Firebase.',
+        'app-not-authorized' =>
+          'This Android app is not authorized in Firebase. Check that com.healthhome.in is registered and Phone sign-in is enabled.',
+        'missing-client-identifier' =>
+          'Firebase could not verify this Android build. Add its SHA-1 and SHA-256 under Firebase Project settings > Your apps, then retry. For Play installs, add the Play app-signing fingerprints too.',
         'operation-not-allowed' => 'Phone sign-in is disabled in Firebase Authentication.',
         'captcha-check-failed' => 'reCAPTCHA verification failed. Please try again.',
         'web-context-cancelled' => 'reCAPTCHA was closed before verification. Please try again.',

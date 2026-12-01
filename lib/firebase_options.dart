@@ -52,7 +52,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyBbkBPZly5nxw7HyFGkMMH5LH7zrOjH0NM',
-    appId: '1:241364579734:android:0087123d41ed1924a6d9b7',
+    appId: '1:241364579734:android:eb60c6b1822e2b51a6d9b7',
     messagingSenderId: '241364579734',
     projectId: 'healthhome-c6346',
     storageBucket: 'healthhome-c6346.firebasestorage.app',

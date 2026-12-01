@@ -4,7 +4,7 @@ description: "HealthHome Healthcare Application"
 
 publish_to: 'none'
 
-version: 1.0.0+1
+version: 1.0.3+4
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
