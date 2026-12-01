@@ -652,7 +652,8 @@ class _LoginScreenState extends State<LoginScreen> {
         'invalid-phone-number' => 'Enter a valid phone number.',
         'invalid-verification-code' => 'The OTP is incorrect. Check the code and try again.',
         'session-expired' => 'The OTP expired. Request a new code.',
-        'too-many-requests' => 'Too many OTP attempts. Please wait and try again.',
+        'too-many-requests' =>
+          'Firebase temporarily blocked OTP requests from this device due to unusual activity. Stop retrying and try again later. During development, use a Firebase test phone number and code.',
         'quota-exceeded' => 'SMS quota is unavailable. Check Firebase billing/quota or try again later.',
         'billing-not-enabled' => 'Cloud Billing is not enabled for the Firebase project. SMS sign-in cannot work until billing is linked.',
         'network-request-failed' => 'Check your internet connection and try again.',
