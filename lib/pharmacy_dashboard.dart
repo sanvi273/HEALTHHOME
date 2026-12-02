@@ -2708,8 +2708,11 @@ class _DeliveryAgentPageState extends State<DeliveryAgentPage> {
     );
 
     if (added != true) {
-      nameController.dispose();
-      phoneController.dispose();
+      // Dispose after the closing animation (avoids the red "_dependents.isEmpty" screen).
+      Future.delayed(const Duration(milliseconds: 400), () {
+        nameController.dispose();
+        phoneController.dispose();
+      });
       return;
     }
 
@@ -3517,7 +3520,10 @@ class _PharmacyReturnRequestsPageState
         ),
       ),
     );
-    controller.dispose();
+    // Dispose after the closing animation (avoids the red "_dependents.isEmpty" screen).
+    Future.delayed(const Duration(milliseconds: 400), () {
+      controller.dispose();
+    });
     return result;
   }
 

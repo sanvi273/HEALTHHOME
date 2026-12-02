@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/api_service.dart';
 import '../payment/payment_page.dart';
+import 'upload_prescription_page.dart';
 import '../../widgets/medicine_image.dart';
 import '../../widgets/profile_image.dart';
 
@@ -1250,6 +1251,114 @@ class _MyCartPageState extends State<MyCartPage> {
   // PLACE MEDICINE ORDER
   // ============================================================
 
+  // ============================================================
+  // PRESCRIPTION-ONLY MEDICINES
+  // ============================================================
+
+  bool _isPrescriptionOnly(dynamic value) {
+    if (value is bool) return value;
+    final text = value?.toString().trim().toLowerCase() ?? "";
+    return text == "true" || text == "yes" || text == "1";
+  }
+
+  // Names of cart medicines that need a prescription but were not added from
+  // one of the patient's doctor prescriptions.
+  List<String> _prescriptionOnlyItemsWithoutPrescription() {
+    String pharmacyPhone = "";
+    for (final p in pharmacies) {
+      if (p is Map && p["_id"]?.toString() == selectedPharmacyId) {
+        pharmacyPhone = p["phone"]?.toString() ?? "";
+        break;
+      }
+    }
+
+    final names = <String>[];
+
+    for (final rawItem in cartItems) {
+      if (rawItem is! Map) continue;
+      final item = Map<String, dynamic>.from(rawItem);
+
+      final fromPrescription =
+          (item["prescriptionId"]?.toString().trim() ?? "").isNotEmpty;
+      if (fromPrescription) continue;
+
+      final medicineName = item["medicine"]?.toString() ??
+          item["medicineName"]?.toString() ??
+          "";
+      final normalizedName =
+          medicineName.trim().replaceAll(RegExp(r"\s+"), " ").toLowerCase();
+      if (normalizedName.isEmpty) continue;
+
+      bool needsPrescription =
+          _isPrescriptionOnly(item["prescriptionRequired"]);
+
+      final inventory =
+          _inventoryMedicineForPharmacy(pharmacyPhone, medicineName);
+      if (inventory != null) {
+        needsPrescription = needsPrescription ||
+            _isPrescriptionOnly(inventory["prescriptionRequired"]);
+      } else {
+        // Fall back to any record of the same medicine name.
+        for (final rawMedicine in medicineRecords.whereType<Map>()) {
+          final recordName = rawMedicine["medicineName"]
+                  ?.toString()
+                  .trim()
+                  .replaceAll(RegExp(r"\s+"), " ")
+                  .toLowerCase() ??
+              "";
+          if (recordName == normalizedName &&
+              _isPrescriptionOnly(rawMedicine["prescriptionRequired"])) {
+            needsPrescription = true;
+            break;
+          }
+        }
+      }
+
+      if (needsPrescription) names.add(medicineName.trim());
+    }
+
+    return names;
+  }
+
+  Future<void> _showPrescriptionRequiredDialog(List<String> names) async {
+    final uploadNow = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: const Text("Prescription required"),
+          content: Text(
+            "${names.join(", ")} ${names.length == 1 ? "needs" : "need"} a "
+            "doctor's prescription and cannot be ordered directly.\n\n"
+            "Remove ${names.length == 1 ? "it" : "them"} from your cart to "
+            "order the other medicines, or upload your prescription so the "
+            "pharmacy can check it and prepare your order.",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text("OK"),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text("Upload prescription"),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (uploadNow != true || !mounted) return;
+
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const UploadPrescriptionPage(),
+      ),
+    );
+  }
+
   Future<void>
       placeMedicineOrder() async {
     // ----------------------------------------------------------
@@ -1301,6 +1410,15 @@ class _MyCartPageState extends State<MyCartPage> {
     }
 
     if (isPlacingOrder) {
+      return;
+    }
+
+    // Prescription-only medicines can be bought only through a doctor's
+    // prescription in HealthHome (My Prescriptions) or by uploading one.
+    // The server enforces the same rule; this explains it before ordering.
+    final rxOnlyMedicines = _prescriptionOnlyItemsWithoutPrescription();
+    if (rxOnlyMedicines.isNotEmpty) {
+      await _showPrescriptionRequiredDialog(rxOnlyMedicines);
       return;
     }
 

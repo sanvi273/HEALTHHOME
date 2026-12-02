@@ -1487,7 +1487,40 @@ class ApiService {
     }
   }
 
+  // Reports opened in this app session, so reopening one is instant.
+  // Kept small and in memory only (never written to disk).
+  static final Map<String, Uint8List> _doctorReportCache = {};
+  static final Map<String, Future<Uint8List>> _doctorReportInFlight = {};
+  static const int _doctorReportCacheMaxItems = 8;
+
   static Future<Uint8List> getDoctorAppointmentReportBytes({
+    required String appointmentId,
+    required String reportId,
+  }) {
+    final key = "$appointmentId::$reportId";
+    final cached = _doctorReportCache[key];
+    if (cached != null) return Future.value(cached);
+
+    final inFlight = _doctorReportInFlight[key];
+    if (inFlight != null) return inFlight;
+
+    final request = _fetchDoctorAppointmentReportBytes(
+      appointmentId: appointmentId,
+      reportId: reportId,
+    ).then((bytes) {
+      _doctorReportCache.remove(key);
+      _doctorReportCache[key] = bytes;
+      while (_doctorReportCache.length > _doctorReportCacheMaxItems) {
+        _doctorReportCache.remove(_doctorReportCache.keys.first);
+      }
+      return bytes;
+    }).whenComplete(() => _doctorReportInFlight.remove(key));
+
+    _doctorReportInFlight[key] = request;
+    return request;
+  }
+
+  static Future<Uint8List> _fetchDoctorAppointmentReportBytes({
     required String appointmentId,
     required String reportId,
   }) async {
@@ -2625,9 +2658,7 @@ class ApiService {
       Uri.parse(
         "$baseUrl/api/sample-collectors/add",
       ),
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: await _getAuthHeaders(),
       body: jsonEncode({
         "name": name,
         "phone": phone,
@@ -2637,9 +2668,47 @@ class ApiService {
       }),
     );
 
-    return Map<String, dynamic>.from(
-      jsonDecode(response.body),
+    return _decodeCollectorResponse(
+      response,
+      "Could not add the collector. Please try again.",
     );
+  }
+
+  static Future<void> deleteSampleCollector(String collectorId) async {
+    final response = await _delete(
+      Uri.parse(
+        "$baseUrl/api/sample-collectors/$collectorId",
+      ),
+      headers: await _getAuthHeaders(),
+    );
+
+    _decodeCollectorResponse(
+      response,
+      "Could not delete the collector. Please try again.",
+    );
+  }
+
+  // Returns the JSON body on success; throws an Exception carrying the
+  // server's message (or [fallback]) on any non-2xx response.
+  static Map<String, dynamic> _decodeCollectorResponse(
+    http.Response response,
+    String fallback,
+  ) {
+    dynamic data;
+    try {
+      data = jsonDecode(response.body);
+    } catch (_) {
+      data = null;
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+    }
+
+    final message = data is Map && data["message"] != null
+        ? data["message"].toString()
+        : fallback;
+    throw Exception(message);
   }
 
   static Future<List<Map<String, dynamic>>> getSampleCollectors(

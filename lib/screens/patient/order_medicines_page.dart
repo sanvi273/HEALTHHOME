@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/api_service.dart';
 import '../payment/payment_page.dart';
+import 'upload_prescription_page.dart';
 import '../../widgets/medicine_image.dart';
 import '../../widgets/profile_image.dart';
 
@@ -11,6 +12,56 @@ bool? _prescriptionRequirement(dynamic value) {
   if (value == true || value?.toString().toLowerCase() == 'true') return true;
   if (value == false || value?.toString().toLowerCase() == 'false') return false;
   return null;
+}
+
+// Prescription-only medicines cannot be bought directly. The patient either
+// orders them from a doctor's prescription in My Prescriptions or uploads a
+// prescription for the pharmacy to check. The server enforces the same rule.
+Future<void> _showPrescriptionOnlyDialog(
+  BuildContext context,
+  List<String> medicineNames, {
+  bool atCheckout = false,
+}) async {
+  final names = medicineNames.where((n) => n.trim().isNotEmpty).toList();
+  final label = names.isEmpty ? "This medicine" : names.join(", ");
+  final plural = names.length > 1;
+
+  final uploadNow = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        title: const Text("Prescription required"),
+        content: Text(
+          "$label ${plural ? "need" : "needs"} a doctor's prescription and "
+          "cannot be ordered directly.\n\n"
+          "${atCheckout ? "Remove ${plural ? "them" : "it"} from your cart to order the other medicines, or upload" : "Upload"} "
+          "your prescription so the pharmacy can check it and prepare your order. "
+          "If a HealthHome doctor prescribed it, order it from My Prescriptions.",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text("OK"),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text("Upload prescription"),
+          ),
+        ],
+      );
+    },
+  );
+
+  if (uploadNow != true || !context.mounted) return;
+
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => const UploadPrescriptionPage(),
+    ),
+  );
 }
 
 class OrderMedicinesPage extends StatefulWidget {
@@ -347,6 +398,14 @@ class _OrderMedicinesPageState
   Future<void> addToCart(
     Map<String, dynamic> medicine,
   ) async {
+    if (_prescriptionRequirement(medicine["prescriptionRequired"]) == true) {
+      await _showPrescriptionOnlyDialog(
+        context,
+        [medicine["medicineName"]?.toString() ?? ""],
+      );
+      return;
+    }
+
     if (patientPhone.trim().isEmpty) {
       _showMessage(
         "patientInformationNotFound".tr(),
@@ -1370,6 +1429,14 @@ class MedicineDetailPage
   Future<void> addToCart(
     BuildContext context,
   ) async {
+    if (_prescriptionRequirement(medicine["prescriptionRequired"]) == true) {
+      await _showPrescriptionOnlyDialog(
+        context,
+        [medicine["medicineName"]?.toString() ?? ""],
+      );
+      return;
+    }
+
     try {
       final result =
           await ApiService.addMedicineToCart(
@@ -2948,6 +3015,33 @@ class _MedicineCheckoutPageState
       _showMessage(
         "pharmacyInformationNotFound".tr(),
         error: true,
+      );
+      return;
+    }
+
+    final prescriptionOnly = <String>[];
+    for (final rawItem in widget.cartItems) {
+      if (rawItem is! Map) continue;
+      final item = Map<String, dynamic>.from(rawItem);
+      if ((item["prescriptionId"]?.toString().trim() ?? "").isNotEmpty) {
+        continue;
+      }
+      final medicine = findMedicine(item["medicineId"]?.toString() ?? "");
+      final flag = medicine?["prescriptionRequired"] ?? item["prescriptionRequired"];
+      if (_prescriptionRequirement(flag) == true) {
+        prescriptionOnly.add(
+          medicine?["medicineName"]?.toString() ??
+              item["medicine"]?.toString() ??
+              item["medicineName"]?.toString() ??
+              "",
+        );
+      }
+    }
+    if (prescriptionOnly.isNotEmpty) {
+      await _showPrescriptionOnlyDialog(
+        context,
+        prescriptionOnly,
+        atCheckout: true,
       );
       return;
     }

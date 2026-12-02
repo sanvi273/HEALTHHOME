@@ -179,6 +179,15 @@ List<dynamic> acceptedAppointments = [];
 
 List<dynamic> completedAppointments = [];
 
+// Completed consultations whose prescription has not been sent yet. Once the
+// doctor sends the prescription, the appointment leaves the Prescription tab.
+List<dynamic> get pendingPrescriptionAppointments =>
+    completedAppointments.where((appointment) {
+      if (appointment is! Map) return true;
+      final sent = appointment["prescriptionSent"];
+      return !(sent == true || sent?.toString().toLowerCase() == "true");
+    }).toList();
+
 List<Map<String, dynamic>> doctorPrescriptionTemplates = [];
 bool isLoadingDoctorPrescriptionTemplates = true;
 String? doctorPrescriptionTemplatesError;
@@ -841,7 +850,10 @@ Future<void> loadAppointments() async {
     );
 
     if (result != true) {
-      reasonController.dispose();
+      // Dispose after the closing animation (avoids the red "_dependents.isEmpty" screen).
+      Future.delayed(const Duration(milliseconds: 400), () {
+        reasonController.dispose();
+      });
       return;
     }
 
@@ -2482,7 +2494,23 @@ void _openPatientReport({
             future: reportFuture,
             builder: (context, snapshot) {
               if (snapshot.connectionState != ConnectionState.done) {
-                return const Center(child: CircularProgressIndicator());
+                return Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator(
+                        color: Color(0xff14B8A6),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        "Opening report...",
+                        style: TextStyle(
+                          color: report.isPdf ? Colors.black54 : Colors.white70,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
               }
               if (snapshot.hasError || !snapshot.hasData) {
                 return Center(
@@ -3074,7 +3102,7 @@ if (isVideo) {
 
             Text(
 
-              "${completedAppointments.length} Completed Consultations",
+              "${pendingPrescriptionAppointments.length} waiting for prescription",
 
               style: const TextStyle(
 
@@ -3092,7 +3120,7 @@ if (isVideo) {
 
             const SizedBox(height: 18),
 
-            if (completedAppointments.isEmpty)
+            if (pendingPrescriptionAppointments.isEmpty)
 
               Container(
 
@@ -3106,7 +3134,7 @@ if (isVideo) {
 
                 ),
 
-                child: const Column(
+                child: Column(
 
                   children: [
 
@@ -3124,7 +3152,9 @@ if (isVideo) {
 
                     Text(
 
-                      "No Completed Consultations",
+                      completedAppointments.isEmpty
+                          ? "No Completed Consultations"
+                          : "All prescriptions sent",
 
                       style: TextStyle(
 
@@ -3146,7 +3176,7 @@ if (isVideo) {
 
             else
 
-              ...completedAppointments.map(
+              ...pendingPrescriptionAppointments.map(
 
                 (appointment) {
 
@@ -3397,6 +3427,10 @@ if (isVideo) {
 
   if (mounted) loadDoctorPrescriptionTemplates();
   if (refresh == true) {
+    // Hide the card right away; the reload below confirms it from the server.
+    if (mounted && appointment is Map) {
+      setState(() => appointment["prescriptionSent"] = true);
+    }
     await loadAppointments();
   }
 
@@ -3418,9 +3452,7 @@ if (isVideo) {
 
               ),
 
-            const SizedBox(height: 8),
 
-            buildPrescriptionLibraryCard(),
 
           ],
 

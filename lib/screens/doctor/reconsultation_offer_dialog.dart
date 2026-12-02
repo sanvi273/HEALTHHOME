@@ -20,7 +20,6 @@ class _ReconsultationOfferDialogState extends State<ReconsultationOfferDialog> {
 
   final List<Map<String, String>> _slots = [];
   DateTime? _selectedDate;
-  String? _selectedTime;
   List<Map<String, dynamic>> _availableSlots = [];
   bool _loadingSlots = false;
   bool _saving = false;
@@ -46,7 +45,6 @@ class _ReconsultationOfferDialogState extends State<ReconsultationOfferDialog> {
 
     setState(() {
       _selectedDate = selected;
-      _selectedTime = null;
       _availableSlots = [];
       _loadingSlots = true;
     });
@@ -77,10 +75,22 @@ class _ReconsultationOfferDialogState extends State<ReconsultationOfferDialog> {
     }
   }
 
-  void _addSelectedTime() {
+  // Tapping a time adds it to the offer; tapping it again removes it.
+  // (Before, a tap only highlighted the time and a separate "Add time" button
+  // had to be pressed, so "Send offer" stayed disabled.)
+  void _toggleTime(String time) {
     final date = _selectedDate;
-    final time = _selectedTime;
-    if (date == null || time == null) return;
+    if (date == null || time.isEmpty) return;
+    final dateKey = _dateKey(date);
+    final existing = _slots.indexWhere(
+      (item) => item['date'] == dateKey && item['time'] == time,
+    );
+
+    if (existing >= 0) {
+      setState(() => _slots.removeAt(existing));
+      return;
+    }
+
     if (_slots.length >= _maxSlots) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('You can offer up to six time options.')),
@@ -88,14 +98,14 @@ class _ReconsultationOfferDialogState extends State<ReconsultationOfferDialog> {
       return;
     }
 
-    final slot = <String, String>{'date': _dateKey(date), 'time': time};
-    if (_slots.any((item) => item['date'] == slot['date'] && item['time'] == time)) {
-      return;
-    }
-    setState(() {
-      _slots.add(slot);
-      _selectedTime = null;
-    });
+    setState(() => _slots.add({'date': dateKey, 'time': time}));
+  }
+
+  bool _isOffered(String time) {
+    final date = _selectedDate;
+    if (date == null) return false;
+    final dateKey = _dateKey(date);
+    return _slots.any((item) => item['date'] == dateKey && item['time'] == time);
   }
 
   Future<void> _sendOffer() async {
@@ -171,7 +181,7 @@ class _ReconsultationOfferDialogState extends State<ReconsultationOfferDialog> {
                   )
                 else ...[
                   const Text(
-                    'Available times',
+                    'Available times (tap to add or remove)',
                     style: TextStyle(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
@@ -180,23 +190,12 @@ class _ReconsultationOfferDialogState extends State<ReconsultationOfferDialog> {
                     runSpacing: 4,
                     children: _availableSlots.map((slot) {
                       final time = slot['time']?.toString() ?? '';
-                      return ChoiceChip(
+                      return FilterChip(
                         label: Text(time),
-                        selected: _selectedTime == time,
-                        onSelected: _saving
-                            ? null
-                            : (_) => setState(() => _selectedTime = time),
+                        selected: _isOffered(time),
+                        onSelected: _saving ? null : (_) => _toggleTime(time),
                       );
                     }).toList(),
-                  ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed:
-                          _selectedTime == null || _saving ? null : _addSelectedTime,
-                      icon: const Icon(Icons.add),
-                      label: const Text('Add time'),
-                    ),
                   ),
                 ],
               ],

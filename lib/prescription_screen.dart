@@ -176,34 +176,6 @@ class _PrescriptionScreenState
       return;
     }
 
-    final hasExistingDraft = symptomsController.text.trim().isNotEmpty ||
-        diagnosisController.text.trim().isNotEmpty ||
-        notesController.text.trim().isNotEmpty ||
-        medicines.isNotEmpty ||
-        labTests.isNotEmpty;
-    if (hasExistingDraft) {
-      final shouldReplace = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text("Apply prescription template?"),
-          content: const Text(
-            "This will replace the current symptoms, diagnosis, advice, medicines, and lab tests in this draft. Patient and appointment details will stay unchanged.",
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text("Keep editing"),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text("Apply template"),
-            ),
-          ],
-        ),
-      );
-      if (shouldReplace != true) return;
-    }
-
     final templateMedicines = templateToApply["medicines"] is List
         ? (templateToApply["medicines"] as List)
             .whereType<Map>()
@@ -217,18 +189,68 @@ class _PrescriptionScreenState
             .toList()
         : <Map<String, dynamic>>[];
 
+    // The template ADDS to the draft. Whatever the doctor already typed is
+    // kept: empty fields are filled from the template, filled fields get the
+    // template text added on a new line, and medicines / lab tests already
+    // in the list are not duplicated.
+    String mergeText(String current, Object? fromTemplate) {
+      final existing = current.trim();
+      final addition = fromTemplate?.toString().trim() ?? "";
+      if (addition.isEmpty) return current;
+      if (existing.isEmpty) return addition;
+      if (existing.toLowerCase().contains(addition.toLowerCase())) {
+        return current;
+      }
+      return "$existing\n$addition";
+    }
+
+    String keyOf(Map<String, dynamic> item, String field) =>
+        (item[field]?.toString() ?? "").trim().toLowerCase();
+
+    var addedMedicines = 0;
+    var addedLabTests = 0;
+
     setState(() {
-      symptomsController.text = templateToApply["symptoms"]?.toString() ?? "";
-      diagnosisController.text = templateToApply["diagnosis"]?.toString() ?? "";
-      notesController.text = templateToApply["advice"]?.toString() ?? "";
-      medicines
-        ..clear()
-        ..addAll(templateMedicines);
-      labTests
-        ..clear()
-        ..addAll(templateLabTests);
+      symptomsController.text =
+          mergeText(symptomsController.text, templateToApply["symptoms"]);
+      diagnosisController.text =
+          mergeText(diagnosisController.text, templateToApply["diagnosis"]);
+      notesController.text =
+          mergeText(notesController.text, templateToApply["advice"]);
+
+      final existingMedicines =
+          medicines.map((item) => keyOf(item, "medicine")).toSet();
+      for (final medicine in templateMedicines) {
+        final key = keyOf(medicine, "medicine");
+        if (key.isNotEmpty && existingMedicines.add(key)) {
+          medicines.add(medicine);
+          addedMedicines++;
+        }
+      }
+
+      final existingLabTests =
+          labTests.map((item) => keyOf(item, "testName")).toSet();
+      for (final test in templateLabTests) {
+        final key = keyOf(test, "testName");
+        if (key.isNotEmpty && existingLabTests.add(key)) {
+          labTests.add(test);
+          addedLabTests++;
+        }
+      }
     });
-    showMessage("Template applied. Review and edit it for this patient.", success: true);
+
+    final addedParts = <String>[
+      if (addedMedicines > 0)
+        "$addedMedicines medicine${addedMedicines == 1 ? "" : "s"}",
+      if (addedLabTests > 0)
+        "$addedLabTests lab test${addedLabTests == 1 ? "" : "s"}",
+    ];
+    showMessage(
+      addedParts.isEmpty
+          ? "Template applied. Your entries were kept. Review before sending."
+          : "Template added ${addedParts.join(" and ")}. Your entries were kept. Review before sending.",
+      success: true,
+    );
   }
 
   Future<void> saveCurrentPrescriptionAsTemplate() async {
@@ -277,7 +299,12 @@ class _PrescriptionScreenState
         ],
       ),
     );
-    nameController.dispose();
+    // Dispose after the dialog's closing animation has finished. Disposing
+    // immediately caused the red "_dependents.isEmpty" error screen when
+    // Cancel was tapped, because the closing dialog still used the field.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 400), nameController.dispose);
+    });
     if (templateName == null || templateName.isEmpty || !mounted) return;
 
     setState(() => isSavingTemplate = true);

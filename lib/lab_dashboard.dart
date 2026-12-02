@@ -2217,7 +2217,10 @@ Future<String?> _showCollectionOtpDialog(
 
     return result;
   } finally {
-    otpController.dispose();
+    // Dispose after the closing animation (avoids the red "_dependents.isEmpty" screen).
+    Future.delayed(const Duration(milliseconds: 400), () {
+      otpController.dispose();
+    });
     otpFocusNode.dispose();
   }
 }
@@ -2596,7 +2599,10 @@ Future<void> _proposeNewLabSchedule(Map<String, dynamic> item) async {
       );
     },
   );
-  reasonController.dispose();
+  // Dispose after the closing animation (avoids the red "_dependents.isEmpty" screen).
+  Future.delayed(const Duration(milliseconds: 400), () {
+    reasonController.dispose();
+  });
   if (result == true) {
     await loadLabOrders();
     _showMessage("New date/time proposed. Waiting for patient response.");
@@ -4549,6 +4555,17 @@ Widget profilePage() {
                                     ],
                                   ),
                                 ),
+
+                                IconButton(
+                                  tooltip: "Delete collector",
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: Colors.redAccent,
+                                  ),
+                                  onPressed: () => _confirmDeleteCollector(
+                                    collector,
+                                  ),
+                                ),
                               ],
                             ),
 
@@ -4881,162 +4898,322 @@ Future<void> _showAddCollectorDialog() async {
   final addressController =
       TextEditingController();
 
+  // Set inside the dialog; read after it closes so the snackbar uses the
+  // dashboard's own context, never the (already closed) dialog's context.
+  bool added = false;
+  bool saving = false;
+  String? errorText;
+
   await showDialog(
     context: context,
+    barrierDismissible: false,
     builder: (dialogContext) {
 
-      return AlertDialog(
-        title: const Text(
-          "Add Sample Collector",
-        ),
+      return StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
 
-        shape: RoundedRectangleBorder(
-          borderRadius:
-              BorderRadius.circular(20),
-        ),
+          Future<void> submit() async {
+            // Ignore extra taps while the first request is running. This
+            // prevented duplicate collectors and the "deactivated widget"
+            // error caused by closing the dialog twice.
+            if (saving) return;
 
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+            final name =
+                nameController.text.trim();
 
-              TextField(
-                controller: nameController,
-                decoration:
-                    const InputDecoration(
-                  labelText: "Collector Name",
-                  prefixIcon:
-                      Icon(Icons.person),
-                ),
+            final phone =
+                phoneController.text.trim();
+
+            final address =
+                addressController.text.trim();
+
+            final digits =
+                phone.replaceAll(RegExp(r'\D'), "");
+
+            if (name.isEmpty || phone.isEmpty) {
+              setDialogState(() =>
+                  errorText = "Name and phone are required");
+              return;
+            }
+
+            if (digits.length < 10) {
+              setDialogState(() => errorText =
+                  "Enter a valid 10-digit phone number");
+              return;
+            }
+
+            setDialogState(() {
+              saving = true;
+              errorText = null;
+            });
+
+            try {
+
+              await ApiService
+                  .addSampleCollector(
+                name: name,
+                phone: phone,
+                address: address,
+                labId:
+                    labData?["_id"]
+                            ?.toString() ??
+                        "",
+                labName:
+                    labData?["name"]
+                            ?.toString() ??
+                        labName,
+              );
+
+              added = true;
+
+              if (dialogContext.mounted) {
+                Navigator.of(dialogContext).pop();
+              }
+
+            } catch (e) {
+
+              if (!dialogContext.mounted) return;
+
+              setDialogState(() {
+                saving = false;
+                errorText = e
+                    .toString()
+                    .replaceFirst("Exception: ", "");
+              });
+            }
+          }
+
+          return AlertDialog(
+            title: const Text(
+              "Add Sample Collector",
+            ),
+
+            shape: RoundedRectangleBorder(
+              borderRadius:
+                  BorderRadius.circular(20),
+            ),
+
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+
+                  TextField(
+                    controller: nameController,
+                    enabled: !saving,
+                    keyboardType: TextInputType.name,
+                    textCapitalization:
+                        TextCapitalization.words,
+                    decoration:
+                        const InputDecoration(
+                      labelText: "Collector Name",
+                      prefixIcon:
+                          Icon(Icons.person),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  TextField(
+                    controller: phoneController,
+                    enabled: !saving,
+                    keyboardType:
+                        TextInputType.phone,
+                    maxLength: 13,
+                    decoration:
+                        const InputDecoration(
+                      labelText: "Phone",
+                      counterText: "",
+                      prefixIcon:
+                          Icon(Icons.phone),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  TextField(
+                    controller:
+                        addressController,
+                    enabled: !saving,
+                    keyboardType:
+                        TextInputType.streetAddress,
+                    decoration:
+                        const InputDecoration(
+                      labelText: "Address",
+                      prefixIcon:
+                          Icon(Icons.location_on),
+                    ),
+                  ),
+
+                  if (errorText != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      errorText!,
+                      style: const TextStyle(
+                        color: Colors.red,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            actions: [
+
+              TextButton(
+                onPressed: saving
+                    ? null
+                    : () {
+                        Navigator.of(dialogContext).pop();
+                      },
+                child: const Text("Cancel"),
               ),
 
-              const SizedBox(height: 12),
-
-              TextField(
-                controller: phoneController,
-                keyboardType:
-                    TextInputType.phone,
-                decoration:
-                    const InputDecoration(
-                  labelText: "Phone",
-                  prefixIcon:
-                      Icon(Icons.phone),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor:
+                      const Color(0xFF20C6D3),
+                  foregroundColor: Colors.white,
                 ),
-              ),
-
-              const SizedBox(height: 12),
-
-              TextField(
-                controller:
-                    addressController,
-                decoration:
-                    const InputDecoration(
-                  labelText: "Address",
-                  prefixIcon:
-                      Icon(Icons.location_on),
-                ),
+                onPressed: saving ? null : submit,
+                child: saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text(
+                        "Add Collector",
+                      ),
               ),
             ],
-          ),
+          );
+        },
+      );
+    },
+  );
+
+  // Dispose after the dialog's closing animation so the text fields are no
+  // longer using these controllers.
+  Future.delayed(const Duration(milliseconds: 500), () {
+    nameController.dispose();
+    phoneController.dispose();
+    addressController.dispose();
+  });
+
+  if (!added || !mounted) return;
+
+  await loadSampleCollectors();
+
+  if (!mounted) return;
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(
+      content: Text(
+        "Sample collector added successfully",
+      ),
+    ),
+  );
+}
+
+// ============================================================
+// DELETE SAMPLE COLLECTOR
+// ============================================================
+
+Future<void> _confirmDeleteCollector(
+  Map<String, dynamic> collector,
+) async {
+  final collectorId =
+      collector["_id"]?.toString() ?? "";
+
+  if (collectorId.isEmpty) return;
+
+  final name =
+      collector["name"]?.toString().trim().isNotEmpty == true
+          ? collector["name"].toString()
+          : "this collector";
+
+  final isBusy =
+      collector["availability"]?.toString().toLowerCase() ==
+          "busy";
+
+  if (isBusy) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          "$name is on an active booking. Finish or reassign that booking before deleting.",
         ),
+      ),
+    );
+    return;
+  }
 
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        title: const Text("Delete collector?"),
+        content: Text(
+          "$name will be removed from your laboratory. This cannot be undone.",
+        ),
         actions: [
-
           TextButton(
-            onPressed: () {
-              Navigator.pop(dialogContext);
-            },
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(false),
             child: const Text("Cancel"),
           ),
-
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor:
-                  const Color(0xFF20C6D3),
+              backgroundColor: Colors.redAccent,
               foregroundColor: Colors.white,
             ),
-            onPressed: () async {
-
-              final name =
-                  nameController.text.trim();
-
-              final phone =
-                  phoneController.text.trim();
-
-              final address =
-                  addressController.text.trim();
-
-              if (name.isEmpty ||
-                  phone.isEmpty) {
-
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      "Name and phone are required",
-                    ),
-                  ),
-                );
-
-                return;
-              }
-
-              try {
-
-                await ApiService
-                    .addSampleCollector(
-                  name: name,
-                  phone: phone,
-                  address: address,
-                  labId:
-                      labData?["_id"]
-                              ?.toString() ??
-                          "",
-                  labName:
-                      labData?["name"]
-                              ?.toString() ??
-                          labName,
-                );
-
-                Navigator.pop(
-                  dialogContext,
-                );
-
-                await loadSampleCollectors();
-
-                if (!mounted) return;
-
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      "Sample collector added successfully",
-                    ),
-                  ),
-                );
-
-              } catch (e) {
-
-                if (!mounted) return;
-
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      e.toString(),
-                    ),
-                  ),
-                );
-              }
-            },
-            child: const Text(
-              "Add Collector",
-            ),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(true),
+            child: const Text("Delete"),
           ),
         ],
       );
     },
-   );
+  );
+
+  if (confirmed != true || !mounted) return;
+
+  try {
+    await ApiService.deleteSampleCollector(collectorId);
+
+    if (!mounted) return;
+
+    setState(() {
+      sampleCollectors.removeWhere(
+        (c) => c["_id"]?.toString() == collectorId,
+      );
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text("Collector deleted"),
+      ),
+    );
+
+    await loadSampleCollectors();
+  } catch (e) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          e.toString().replaceFirst("Exception: ", ""),
+        ),
+      ),
+    );
+  }
 }
 
 // ============================================================

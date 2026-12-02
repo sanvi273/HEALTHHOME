@@ -421,7 +421,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   hint: "mobileNumber".tr(),
                   icon: Icons.phone,
                   keyboardType: TextInputType.phone,
-                  helperText: "mobileNumberFormat".tr(),
                   onChanged: _handlePhoneChanged,
                 ),
 
@@ -597,6 +596,8 @@ class _LoginScreenState extends State<LoginScreen> {
     // Admin has no sign-up; admin accounts come only from the server .env.
     if (_isAdmin && !value) return;
     if (isLogin == value) return;
+    // Close the keyboard so the next field opens with its own keyboard type.
+    FocusManager.instance.primaryFocus?.unfocus();
     otpRequestGeneration++;
     setState(() {
       isLogin = value;
@@ -1959,6 +1960,10 @@ class _LoginScreenState extends State<LoginScreen> {
     ValueChanged<String>? onChanged,
   }) {
     return Padding(
+      // A key per field stops Flutter from reusing another field's text box
+      // when fields appear/disappear (Login <-> Sign Up). Without it, Full
+      // Name inherited the phone field's number keyboard.
+      key: ObjectKey(controller),
       padding: const EdgeInsets.only(
         bottom: 20,
       ),
