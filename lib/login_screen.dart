@@ -388,7 +388,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                 if (!_isAdmin) _buildGoogleSection(),
 
-                if (!_isAdmin)
+                if (_showPhoneStep)
                 buildField(
                   controller: phoneController,
                   hint: "mobileNumber".tr(),
@@ -397,7 +397,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   onChanged: _handlePhoneChanged,
                 ),
 
-                if (!_isAdmin &&
+                if (_showPhoneStep &&
                     phoneOtpChallenge != null &&
                     verifiedFirebaseIdToken == null) ...[
                   buildField(
@@ -421,7 +421,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                   ),
                 ],
-                if (!_isAdmin &&
+                if (_showPhoneStep &&
                     (phoneOtpChallenge != null ||
                         verifiedFirebaseIdToken != null))
                   Padding(
@@ -440,6 +440,7 @@ class _LoginScreenState extends State<LoginScreen> {
 // ================= LOGIN BUTTON ==================
 // =================================================
 
+                if (_isAdmin || _showPhoneStep)
                 SizedBox(
                   width: double.infinity,
                   height: 60,
@@ -535,6 +536,11 @@ class _LoginScreenState extends State<LoginScreen> {
   // =========================================================
   // ====================== HANDLE SUBMIT ====================
   // =========================================================
+
+  // Login is Google only. The phone number + OTP step appears only on the
+  // sign-up page, or once on the login page to link an older phone-only
+  // account to the Google account the user just chose.
+  bool get _showPhoneStep => !_isAdmin && (!isLogin || isGoogleLinking);
 
   String get _buttonLabel {
     final currentPhone = _toE164Phone(phoneController.text);
@@ -707,8 +713,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submitVerifiedPhone(String e164Phone, String idToken) async {
     final inputPhone = phoneController.text.trim();
-    if (isLogin) {
-      await handleLogin(inputPhone.isEmpty ? e164Phone : inputPhone, idToken);
+    if (isLogin || isGoogleLinking) {
+      // An existing account is logged in straight away; a new number
+      // continues to sign-up (from the sign-up page) with the same token.
+      await handleLogin(
+        inputPhone.isEmpty ? e164Phone : inputPhone,
+        idToken,
+        continueToSignUp: !isLogin,
+      );
     } else {
       await handleSignUp(inputPhone.isEmpty ? e164Phone : inputPhone, idToken);
     }
@@ -868,8 +880,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      const Text(
-                        'Continue with Google',
+                      Text(
+                        isLogin ? 'Continue with Google' : 'Sign up with Google',
                         style: TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.w600,
@@ -888,31 +900,49 @@ class _LoginScreenState extends State<LoginScreen> {
               borderRadius: BorderRadius.circular(14),
             ),
             child: Text(
-              '${googleEmail ?? 'Google account'} connected. Enter your mobile number and verify it once with OTP to finish. After this, just tap Continue with Google.',
+              isLogin
+                  ? '${googleEmail ?? 'This Google account'} is not linked to a HealthHome account yet. Enter the mobile number you registered with and verify it once. After this, just tap Continue with Google.'
+                  : '${googleEmail ?? 'Google account'} connected. Fill in your details and verify your mobile number once. After this, you log in with Google only.',
               style: const TextStyle(fontSize: 14, color: Color(0xff00727A)),
             ),
           ),
         ],
         const SizedBox(height: 18),
-        Row(
-          children: [
-            Expanded(child: Divider(color: Colors.grey.shade300)),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                isGoogleLinking ? 'verify mobile number' : 'or use mobile OTP',
-                style: TextStyle(color: Colors.grey.shade600),
+        if (_showPhoneStep) ...[
+          Row(
+            children: [
+              Expanded(child: Divider(color: Colors.grey.shade300)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  isLogin
+                      ? 'verify mobile number once'
+                      : (isGoogleLinking
+                          ? 'now verify your mobile number'
+                          : 'step 2: mobile number'),
+                  style: TextStyle(color: Colors.grey.shade600),
+                ),
               ),
-            ),
-            Expanded(child: Divider(color: Colors.grey.shade300)),
-          ],
-        ),
-        const SizedBox(height: 18),
+              Expanded(child: Divider(color: Colors.grey.shade300)),
+            ],
+          ),
+          const SizedBox(height: 18),
+        ],
       ],
     );
   }
 
   Future<void> handleSubmit() async {
+    if (!_isAdmin && !isGoogleLinking && verifiedFirebaseIdToken == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'First tap "Continue with Google", then verify your mobile number.',
+          ),
+        ),
+      );
+      return;
+    }
     final phone = phoneController.text.trim();
     final e164Phone = _toE164Phone(phone);
     if (e164Phone == null) {
@@ -967,6 +997,7 @@ class _LoginScreenState extends State<LoginScreen> {
     String phone,
     String firebaseIdToken, {
     bool retryAfterTerms = false,
+    bool continueToSignUp = false,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final response = await ApiService.loginUser(
@@ -999,12 +1030,21 @@ class _LoginScreenState extends State<LoginScreen> {
         if (!mounted) return;
         final accepted = await _openCurrentTerms();
         if (accepted && mounted) {
-          await handleLogin(phone, firebaseIdToken, retryAfterTerms: true);
+          await handleLogin(
+            phone,
+            firebaseIdToken,
+            retryAfterTerms: true,
+            continueToSignUp: continueToSignUp,
+          );
         }
         return;
       }
 
       if (response['code'] == 'ACCOUNT_NOT_FOUND') {
+        if (continueToSignUp) {
+          await handleSignUp(phone, firebaseIdToken);
+          return;
+        }
         setState(() {
           isLogin = false;
           phoneOtpChallenge = null;
