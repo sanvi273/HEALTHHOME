@@ -2914,7 +2914,8 @@ class _MedicineCheckoutPageState
       notesController =
       TextEditingController();
 
-  String paymentMethod = "COD";
+  // Online first (business plan lever 5): commission is collected at once.
+  String paymentMethod = "ONLINE";
 
   bool isSubmitting = false;
 
@@ -3573,6 +3574,21 @@ class _MedicineCheckoutPageState
             ),
 
             _paymentOption(
+  value: "ONLINE",
+              title:
+                  "onlinePayment".tr(),
+              subtitle:
+                  "${"paySecurelyRazorpay".tr()} • ${"recommendedPayment".tr()}",
+              icon:
+                  Icons
+                      .account_balance_wallet_outlined,
+            ),
+
+            const SizedBox(
+              height: 10,
+            ),
+
+            _paymentOption(
   value: "COD",
               title:
                   "cashOnDelivery".tr(),
@@ -3581,21 +3597,6 @@ class _MedicineCheckoutPageState
               icon:
                   Icons
                       .payments_outlined,
-            ),
-
-            const SizedBox(
-              height: 10,
-            ),
-
-            _paymentOption(
-  value: "ONLINE",
-              title:
-                  "onlinePayment".tr(),
-              subtitle:
-                  "paySecurelyRazorpay".tr(),
-              icon:
-                  Icons
-                      .account_balance_wallet_outlined,
             ),
 
             const SizedBox(

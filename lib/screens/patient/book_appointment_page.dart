@@ -297,7 +297,11 @@ class _BookAppointmentPageState
            await picker.pickImage(
 
           source: ImageSource.gallery,
-
+        // Lever 6: phone photos are 3-5 MB; this keeps reports readable at
+        // about 200-400 KB, which keeps Cloudinary storage on a cheaper plan.
+          maxWidth: 1600,
+          maxHeight: 1600,
+          imageQuality: 70,
          );
 
 

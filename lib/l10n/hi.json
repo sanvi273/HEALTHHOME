@@ -532,5 +532,6 @@
   "confirmCashBooking": "नकद बुकिंग की पुष्टि करें",
   "cashBookingConfirmedAmount": "बुकिंग की पुष्टि हुई। नमूना लेते समय ₹{amount} नकद दें।",
   "labCODPayOnCollection": "नमूना लेते समय प्रयोगशाला को नकद भुगतान करें।",
-  "yearExperience": "वर्ष का अनुभव"
+  "yearExperience": "वर्ष का अनुभव",
+  "recommendedPayment": "अनुशंसित • तुरंत पुष्टि"
 }

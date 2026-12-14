@@ -32,17 +32,8 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
 
-    <!-- ============================================ -->
-    <!-- LOCATION PERMISSIONS -->
-    <!-- ============================================ -->
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"/>
-
-    <uses-permission
-        android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-
     <!-- These permissions and services are added by transitive plugins, but
-         this app uses system pickers and foreground location only. -->
+         this app uses system pickers only. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove"/>
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove"/>
@@ -59,7 +50,6 @@
         tools:replace="android:label"
         android:icon="@mipmap/ic_launcher">
 
-        <service android:name="com.baseflow.geolocator.GeolocatorLocationService" tools:node="remove"/>
         <service android:name="io.agora.rtc2.extensions.MediaProjectionMgr$LocalScreenSharingService" tools:node="remove"/>
 
         <!-- ======================================== -->

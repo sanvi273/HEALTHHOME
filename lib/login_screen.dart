@@ -3,9 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:onesignal_flutter/onesignal_flutter.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:geocoding/geocoding.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'services/api_service.dart';
 import 'services/incoming_call_service.dart';
@@ -71,10 +68,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String selectedAddressLabel = "Home";
 
+  // Address is typed by the user; no map or GPS lookup is used.
   double? selectedLatitude;
   double? selectedLongitude;
 
-  bool isGettingLocation = false;
 
   // ================= VARIABLES =================
 
@@ -82,6 +79,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool isLoading = false;
   bool isCompletingPhoneVerification = false;
+
+  // Google sign-in is the main login. When the Google account has no phone
+  // number yet, the next OTP links the phone to it once (isGoogleLinking);
+  // later Google sign-ins then need no SMS.
+  bool isGoogleLoading = false;
+  bool isGoogleLinking = false;
+  String? googleEmail;
   PhoneOtpChallenge? phoneOtpChallenge;
   int? otpResendToken;
   int otpRequestGeneration = 0;
@@ -296,39 +300,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     },
                   ),
                   const SizedBox(height: 20),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 52,
-                    child: OutlinedButton.icon(
-                      onPressed: isGettingLocation ? null : useCurrentLocation,
-                      icon: isGettingLocation
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const Icon(
-                              Icons.my_location,
-                            ),
-                      label: Text(
-                        isGettingLocation
-                            ? "gettingCurrentLocation".tr()
-                            : "useCurrentLocation".tr(),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xff00AAB3),
-                        side: const BorderSide(
-                          color: Color(0xff00C2CB),
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
                   buildField(
                     controller: fullAddressController,
                     hint: "fullAddress".tr(),
@@ -414,6 +385,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                 ],
+
+                if (!_isAdmin) _buildGoogleSection(),
 
                 if (!_isAdmin)
                 buildField(
@@ -644,6 +617,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final challenge = await PhoneAuthService.sendCode(
         e164Phone,
         forceResendingToken: resend ? otpResendToken : null,
+        linkToCurrentUser: isGoogleLinking,
         onAutoVerified: (credential) {
           unawaited(_completeAutomatically(credential, e164Phone, generation));
         },
@@ -691,8 +665,11 @@ class _LoginScreenState extends State<LoginScreen> {
       isLoading = true;
     });
     try {
-      final credentialResult = await PhoneAuthService.signInAutomatically(credential);
-      await _acceptVerifiedCredential(credentialResult, e164Phone, generation);
+      final verifiedUser = await PhoneAuthService.signInAutomatically(
+        credential,
+        linkToCurrentUser: isGoogleLinking,
+      );
+      await _acceptVerifiedCredential(verifiedUser, e164Phone, generation);
     } catch (error) {
       _showAuthError(error);
     } finally {
@@ -702,13 +679,12 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _acceptVerifiedCredential(
-    UserCredential credential,
+    User user,
     String e164Phone,
     int generation,
   ) async {
     if (!mounted || generation != otpRequestGeneration) return;
-    final user = credential.user;
-    final idToken = await user?.getIdToken(true);
+    final idToken = await user.getIdToken(true);
     if (!mounted) return;
     if (idToken == null || idToken.isEmpty) {
       throw FirebaseAuthException(
@@ -777,6 +753,165 @@ class _LoginScreenState extends State<LoginScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  // =========================================================
+  // ================== GOOGLE SIGN-IN =======================
+  // =========================================================
+
+  Future<void> _handleGoogleSignIn() async {
+    if (isLoading || isGoogleLoading) return;
+    setState(() => isGoogleLoading = true);
+    try {
+      final result = await PhoneAuthService.signInWithGoogle();
+      if (result == null || !mounted) return; // picker closed
+
+      final email = result.user?.email ?? PhoneAuthService.currentUserEmail;
+      final phone = PhoneAuthService.currentUserPhone;
+
+      if (phone != null && phone.trim().isNotEmpty) {
+        // Phone already attached to this Google account: no OTP needed.
+        final idToken = await PhoneAuthService.currentIdToken();
+        if (!mounted) return;
+        final digits = phone.replaceAll(RegExp(r'\D'), '');
+        final local = digits.length > 10 ? digits.substring(digits.length - 10) : digits;
+        otpRequestGeneration++;
+        setState(() {
+          googleEmail = email;
+          isGoogleLinking = false;
+          phoneController.text = local;
+          verifiedFirebaseIdToken = idToken;
+          verifiedPhoneNumber = phone;
+          otpPhoneNumber = phone;
+          phoneOtpChallenge = null;
+          otpController.clear();
+        });
+        setState(() => isLoading = true);
+        try {
+          await _submitVerifiedPhone(phone, idToken);
+        } finally {
+          if (mounted) setState(() => isLoading = false);
+        }
+        return;
+      }
+
+      // First Google sign-in for this account: verify the mobile number once.
+      setState(() {
+        googleEmail = email;
+        isGoogleLinking = true;
+        phoneOtpChallenge = null;
+        verifiedFirebaseIdToken = null;
+        verifiedPhoneNumber = null;
+        otpController.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Google account connected. Verify your mobile number once with OTP. Next time, Google sign-in will not need an OTP.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final message = error is FirebaseAuthException
+          ? switch (error.code) {
+              'network-request-failed' =>
+                'Check your internet connection and try again.',
+              'user-disabled' => 'This Google account has been disabled.',
+              _ => 'Google sign-in failed (${error.code}). You can use mobile OTP instead.',
+            }
+          : 'Google sign-in failed. You can use mobile OTP instead.';
+      debugPrint('GOOGLE SIGN-IN UI ERROR $error');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => isGoogleLoading = false);
+    }
+  }
+
+  Widget _buildGoogleSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 56,
+          child: OutlinedButton(
+            onPressed: isLoading || isGoogleLoading ? null : _handleGoogleSignIn,
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black87,
+              side: BorderSide(color: Colors.grey.shade300),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+            ),
+            child: isGoogleLoading
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 26,
+                        height: 26,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.grey.shade300),
+                        ),
+                        child: const Text(
+                          'G',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xff4285F4),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Text(
+                        'Continue with Google',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+        if (isGoogleLinking) ...[
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xffE6FAFB),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              '${googleEmail ?? 'Google account'} connected. Enter your mobile number and verify it once with OTP to finish. After this, just tap Continue with Google.',
+              style: const TextStyle(fontSize: 14, color: Color(0xff00727A)),
+            ),
+          ),
+        ],
+        const SizedBox(height: 18),
+        Row(
+          children: [
+            Expanded(child: Divider(color: Colors.grey.shade300)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                isGoogleLinking ? 'verify mobile number' : 'or use mobile OTP',
+                style: TextStyle(color: Colors.grey.shade600),
+              ),
+            ),
+            Expanded(child: Divider(color: Colors.grey.shade300)),
+          ],
+        ),
+        const SizedBox(height: 18),
+      ],
+    );
+  }
+
   Future<void> handleSubmit() async {
     final phone = phoneController.text.trim();
     final e164Phone = _toE164Phone(phone);
@@ -805,8 +940,12 @@ class _LoginScreenState extends State<LoginScreen> {
         final generation = otpRequestGeneration;
         isCompletingPhoneVerification = true;
         try {
-          final result = await PhoneAuthService.confirmCode(phoneOtpChallenge!, code);
-          await _acceptVerifiedCredential(result, e164Phone, generation);
+          final verifiedUser = await PhoneAuthService.confirmCode(
+            phoneOtpChallenge!,
+            code,
+            linkToCurrentUser: isGoogleLinking,
+          );
+          await _acceptVerifiedCredential(verifiedUser, e164Phone, generation);
         } finally {
           isCompletingPhoneVerification = false;
         }
@@ -1152,32 +1291,6 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     }
 
-    // =====================================================
-    // ================= ONESIGNAL =========================
-    // =====================================================
-
-    try {
-      final pushSubscription = OneSignal.User.pushSubscription;
-
-      final String? oneSignalId = pushSubscription.id;
-
-      if (oneSignalId != null) {
-        await ApiService.updateOneSignalId(
-          phone: userPhone,
-          oneSignalId: oneSignalId,
-        );
-      }
-
-      debugPrint(
-        "ONESIGNAL ID = $oneSignalId",
-      );
-    } catch (e) {
-      // OneSignal failure should NOT stop login.
-
-      debugPrint(
-        "ONESIGNAL UPDATE ERROR = $e",
-      );
-    }
 
     // =====================================================
     // ================= LOGIN MESSAGE =====================
@@ -1772,14 +1885,6 @@ class _LoginScreenState extends State<LoginScreen> {
       await prefs.setString("patientPhone", userPhone);
     }
     await IncomingCallService.registerCurrentDevice();
-    try {
-      final oneSignalId = OneSignal.User.pushSubscription.id;
-      if (oneSignalId != null) {
-        await ApiService.updateOneSignalId(phone: userPhone, oneSignalId: oneSignalId);
-      }
-    } catch (error) {
-      debugPrint("ONESIGNAL REGISTRATION ERROR = $error");
-    }
 
     if (!mounted) return;
     if (isProfessional) {
@@ -1818,131 +1923,6 @@ class _LoginScreenState extends State<LoginScreen> {
     final roleKey = widget.role.toLowerCase();
     await prefs.remove('termsAcceptanceToken_$roleKey');
     await prefs.remove('termsAcceptanceVersion_$roleKey');
-  }
-
-  // =========================================================
-  // ================= CURRENT LOCATION =====================
-  // =========================================================
-
-  Future<void> useCurrentLocation() async {
-    if (!mounted) return;
-
-    setState(() {
-      isGettingLocation = true;
-    });
-
-    try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-
-      if (!serviceEnabled) {
-        if (!mounted) return;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              "Please enable location services.",
-            ),
-          ),
-        );
-        return;
-      }
-
-      LocationPermission permission = await Geolocator.checkPermission();
-
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (!mounted) return;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              "Location permission is required.",
-            ),
-          ),
-        );
-        return;
-      }
-
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-        ),
-      );
-
-      selectedLatitude = position.latitude;
-      selectedLongitude = position.longitude;
-
-      final Geocoding geocoding = Geocoding();
-
-      final placemarks = await geocoding.placemarkFromCoordinates(
-        position.latitude,
-        position.longitude,
-      );
-
-      if (placemarks.isNotEmpty) {
-        final place = placemarks.first;
-
-        final addressParts = <String>[
-          if ((place.name ?? "").trim().isNotEmpty) place.name!.trim(),
-          if ((place.street ?? "").trim().isNotEmpty &&
-              place.street!.trim() != (place.name ?? "").trim())
-            place.street!.trim(),
-          if ((place.subLocality ?? "").trim().isNotEmpty)
-            place.subLocality!.trim(),
-        ];
-
-        final readableAddress = addressParts.join(", ");
-
-        if (readableAddress.isNotEmpty) {
-          fullAddressController.text = readableAddress;
-        }
-
-        cityController.text =
-            (place.locality ?? place.subAdministrativeArea ?? "").trim();
-
-        stateController.text = (place.administrativeArea ?? "").trim();
-
-        pincodeController.text = (place.postalCode ?? "").trim();
-
-        if ((place.subLocality ?? "").trim().isNotEmpty) {
-          landmarkController.text = place.subLocality!.trim();
-        }
-      }
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            "Location detected. You can edit the address before signing up.",
-          ),
-        ),
-      );
-    } catch (e) {
-      debugPrint(
-        "CURRENT LOCATION ERROR = $e",
-      );
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "Unable to get current location: $e",
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          isGettingLocation = false;
-        });
-      }
-    }
   }
 
   // =========================================================

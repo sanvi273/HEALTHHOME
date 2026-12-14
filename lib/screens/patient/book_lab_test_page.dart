@@ -1853,7 +1853,7 @@ class _BookLabTestPageState extends State<BookLabTestPage> {
                 ? null
                 : (value) => setState(() => _labPaymentMethod = value!),
             title: Text("payOnlineUPINetBanking".tr()),
-            subtitle: Text("securePaymentRazorpay".tr()),
+            subtitle: Text("${"securePaymentRazorpay".tr()} • ${"recommendedPayment".tr()}"),
             activeColor: primaryColor,
           ),
           RadioListTile<String>(

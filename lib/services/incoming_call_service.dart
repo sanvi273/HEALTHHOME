@@ -49,6 +49,15 @@ class IncomingCallService {
     playSound: true,
     enableVibration: true,
   );
+  // Order, lab and prescription updates sent by the server through Firebase
+  // Cloud Messaging (replaces OneSignal).
+  static const AndroidNotificationChannel _updatesChannel =
+      AndroidNotificationChannel(
+    'healthhome_updates',
+    'Order and health updates',
+    description: 'Updates about your orders, lab bookings and prescriptions',
+    importance: Importance.high,
+  );
 
   static Future<void> initialize(GlobalKey<NavigatorState> navigatorKey) async {
     _navigatorKey = navigatorKey;
@@ -73,6 +82,10 @@ class IncomingCallService {
       if (message.data['type'] == 'incoming_call') {
         await showIncomingNotification(message.data);
         _openIncoming(message.data);
+      } else if (message.notification != null) {
+        // Android shows these automatically only when the app is in the
+        // background, so show them here while the app is open.
+        await showUpdateNotification(message);
       }
     });
     FirebaseMessaging.onMessageOpenedApp
@@ -115,10 +128,31 @@ class IncomingCallService {
     final android = _localNotifications.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     await android?.createNotificationChannel(_channel);
+    await android?.createNotificationChannel(_updatesChannel);
     if (requestPermissions) {
       await android?.requestNotificationsPermission();
       await android?.requestFullScreenIntentPermission();
     }
+  }
+
+  static Future<void> showUpdateNotification(RemoteMessage message) async {
+    final notification = message.notification;
+    if (notification == null) return;
+    await _localNotifications.show(
+      message.messageId.hashCode,
+      notification.title,
+      notification.body,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _updatesChannel.id,
+          _updatesChannel.name,
+          channelDescription: _updatesChannel.description,
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+      ),
+      payload: jsonEncode(message.data),
+    );
   }
 
   static Future<void> showIncomingNotification(

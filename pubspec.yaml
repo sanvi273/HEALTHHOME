@@ -21,21 +21,13 @@ dependencies:
   # Firebase
   firebase_core: ^3.15.2
   firebase_auth: ^5.7.0
-  cloud_firestore: ^5.6.12
-  firebase_storage: ^12.4.10
   firebase_messaging: ^15.2.10
+  google_sign_in: ^6.2.2
 
-  # OneSignal
-  onesignal_flutter: ^5.3.3
 
-  # State Management
-  provider: ^6.1.2
 
   # UI
-  google_fonts: ^6.2.1
-  flutter_svg: ^2.0.10+1
   smooth_page_indicator: ^1.2.0
-  curved_navigation_bar: ^1.0.6
 
   # Image Picker
   image_picker: ^1.1.2
@@ -50,25 +42,17 @@ dependencies:
   # Video Consultation
   agora_rtc_engine: ^6.6.4
 
-  # Google Maps
-  google_maps_flutter: ^2.13.1
 
-  # Location & Address
-  geolocator: ^13.0.2
-  geocoding: ^5.0.0
 
 
   # Date & Time
   intl: any
-  table_calendar: ^3.1.2
 
    # Local Storage
   shared_preferences: ^2.5.5
 
   # Localization
   easy_localization: ^3.0.8
-  easy_localization_loader: ^2.0.0
-  auto_app_translate: ^0.1.18
 
   # Network & File Handling
   dio: ^5.4.3
@@ -84,8 +68,6 @@ dependencies:
   http: ^1.6.0
   http_parser: ^4.1.2
   url_launcher: ^6.3.2
-  app_links: ^7.0.0
-  tdlib_ex: ^0.43.0
 
 dev_dependencies:
   flutter_test:

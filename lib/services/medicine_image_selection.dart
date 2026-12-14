@@ -28,7 +28,10 @@ Future<SelectedMedicineImage?> selectMedicineImage(
   try {
     final picked = await ImagePicker().pickImage(
       source: source,
-      imageQuality: 88,
+      // Lever 6: product photos only need to look good on a phone screen.
+      maxWidth: 1200,
+      maxHeight: 1200,
+      imageQuality: 75,
     );
     if (picked == null) return null;
 

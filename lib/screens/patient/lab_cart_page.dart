@@ -463,7 +463,7 @@ debugPrint("✅ LAB ORDER ID = $orderId");
                 ? null
                 : (value) => setState(() => _paymentMethod = value!),
             title: Text("payOnlineUPINetBanking".tr()),
-            subtitle: Text("securePaymentRazorpay".tr()),
+            subtitle: Text("${"securePaymentRazorpay".tr()} • ${"recommendedPayment".tr()}"),
           ),
           RadioListTile<String>(
             contentPadding: EdgeInsets.zero,

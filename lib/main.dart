@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:easy_localization/easy_localization.dart';
 
 import 'firebase_options.dart';
@@ -82,13 +81,9 @@ Future<void> main() async {
   // Start the app before permissions, token registration, or other network
   // notification setup. These services must not block the first visible frame.
   WidgetsBinding.instance.addPostFrameCallback((_) {
+    // Push notifications (calls, orders, prescriptions) use Firebase Cloud
+    // Messaging, which is free and already part of the app.
     unawaited(IncomingCallService.initialize(appNavigatorKey));
-    unawaited(
-      OneSignal.initialize("ebea4754-636f-4c9a-a863-9902fe6ad7c0")
-          .catchError((Object error) {
-        debugPrint('OneSignal initialization failed: $error');
-      }),
-    );
   });
 }
 

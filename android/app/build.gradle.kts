@@ -33,7 +33,6 @@ android {
     sourceSets {
         getByName("main") {
             java.srcDirs("src/main/kotlin")
-            jniLibs.srcDirs("src/main/jniLibs")
         }
     }
 
@@ -46,22 +45,6 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // ==================================================
-        // NATIVE C++ ABI
-        // ==================================================
-        ndk {
-            abiFilters += listOf("arm64-v8a")
-        }
-    }
-
-    // ======================================================
-    // CMAKE / NATIVE C++ BUILD
-    // ======================================================
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-        }
     }
 
     signingConfigs {

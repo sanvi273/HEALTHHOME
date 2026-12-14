@@ -3201,21 +3201,6 @@ class ApiService {
   // ONESIGNAL
   // ============================================================
 
-  static Future<void> updateOneSignalId({
-    required String phone,
-    required String oneSignalId,
-  }) async {
-    await _put(
-      Uri.parse(
-        "$baseUrl/api/auth/update-onesignal",
-      ),
-      headers: await _getAuthHeaders(),
-      body: jsonEncode({
-        "phone": phone,
-        "oneSignalId": oneSignalId,
-      }),
-    );
-  }
 
   // ============================================================
   // PRESCRIPTIONS

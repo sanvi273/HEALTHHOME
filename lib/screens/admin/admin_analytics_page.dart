@@ -103,8 +103,12 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
         children: [
           _moneyRow('Gross collected', service['grossCollected']),
-          _moneyRow('Platform fee estimate (${_analytics['feePercentage'] ?? 5}%)', service['platformFeeEstimate']),
-          _moneyRow('Provider payable estimate', service['providerPayableEstimate'], emphasized: true),
+          _moneyRow('Paid online', service['onlineCollected']),
+          _moneyRow('Cash with providers (COD / at hospital)', service['cashWithProviders']),
+          _moneyRow('HealthHome fee', service['platformFeeEstimate']),
+          _moneyRow('Razorpay fees', service['gatewayFeesEstimate']),
+          _moneyRow('Pay out to providers', service['providerPayableEstimate'], emphasized: true),
+          _moneyRow('Commission to collect from providers (cash orders)', service['commissionOwedEstimate'], emphasized: true),
           const Divider(height: 22),
           if (providers.isEmpty)
             const Align(
@@ -124,7 +128,12 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(_money(provider['providerPayableEstimate']), style: const TextStyle(fontWeight: FontWeight.w800, color: ink)),
-                    Text('estimated payable', style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade500)),
+                    Text(
+                      (provider['commissionOwedEstimate'] is num && provider['commissionOwedEstimate'] > 0)
+                          ? 'pay out • owes ${_money(provider['commissionOwedEstimate'])}'
+                          : 'pay out',
+                      style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade500),
+                    ),
                   ],
                 ),
               );
@@ -132,6 +141,18 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
         ],
       ),
     );
+  }
+
+  // Earnings rules come from the server (business plan levers 1, 4 and 7).
+  String _rulesText() {
+    final rules = _map(_analytics['earningsRules']);
+    final video = rules['videoConsultationFee'] ?? 30;
+    final commission = rules['orderCommissionPercent'] ?? _analytics['feePercentage'] ?? 10;
+    final gateway = rules['gatewayFeePercent'] ?? 2.36;
+    final deducted = rules['deductGatewayFeeFromProvider'] != false;
+    return 'HealthHome keeps ₹$video per video consultation and $commission% of lab and medicine value (not delivery). '
+        'Razorpay\'s $gateway% is ${deducted ? 'deducted from the provider payout' : 'paid by HealthHome'}. '
+        'Cash orders: the provider holds the money and owes HealthHome its commission.';
   }
 
   Widget _moneyRow(String title, dynamic amount, {bool emphasized = false}) {
@@ -209,7 +230,9 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
                   _metric('Bookings and orders', totals['totalServiceRecords'] ?? 0, Icons.dashboard_outlined, const Color(0xFF2878B8)),
                   _metric('Paid/collected', totals['paidServiceRecords'] ?? 0, Icons.verified_outlined, const Color(0xFF168653)),
                   _metric('Gross collected', _money(totals['grossCollected']), Icons.payments_outlined, primary),
-                  _metric('Provider payable estimate', _money(totals['providerPayableEstimate']), Icons.account_balance_outlined, const Color(0xFF7755AA)),
+                  _metric('Pay out to providers', _money(totals['providerPayableEstimate']), Icons.account_balance_outlined, const Color(0xFF7755AA)),
+                  _metric('HealthHome earnings (after Razorpay)', _money(totals['platformNetEstimate']), Icons.trending_up, const Color(0xFF168653)),
+                  _metric('Commission owed on cash orders', _money(totals['commissionOwedEstimate']), Icons.receipt_long_outlined, const Color(0xFFB7791F)),
                 ],
               ),
               const SizedBox(height: 12),
@@ -221,7 +244,7 @@ class _AdminAnalyticsPageState extends State<AdminAnalyticsPage> {
                   border: Border.all(color: const Color(0xFFF3DEAA)),
                 ),
                 child: Text(
-                  'Payable amounts are estimates using a ${_analytics['feePercentage'] ?? 5}% platform fee. This dashboard does not transfer money or mark settlements paid. The date filter uses booking/order creation dates (${_analytics['timezone'] ?? 'Asia/Kolkata'}); payment totals show each record’s current paid/collected state.',
+                  '${_rulesText()} This dashboard does not transfer money or mark settlements paid. The date filter uses booking/order creation dates (${_analytics['timezone'] ?? 'Asia/Kolkata'}); payment totals show each record’s current paid/collected state.',
                   style: const TextStyle(fontSize: 12, height: 1.4),
                 ),
               ),

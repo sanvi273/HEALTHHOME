@@ -199,7 +199,11 @@ class _UploadPrescriptionPageState
           await picker.pickImage(
         source:
             ImageSource.gallery,
-        imageQuality: 85,
+        // Lever 6: phone photos are 3-5 MB; this keeps reports readable at
+        // about 200-400 KB, which keeps Cloudinary storage on a cheaper plan.
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 70,
       );
 
       if (image == null) {

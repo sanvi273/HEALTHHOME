@@ -141,9 +141,10 @@ class _ProfileImageEditorState extends State<ProfileImageEditor> {
     try {
       final picked = await ImagePicker().pickImage(
         source: source,
-        maxWidth: 2048,
-        maxHeight: 2048,
-        imageQuality: 90,
+        // Lever 6: profile photos are shown small, so 800 px is plenty.
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 80,
       );
       if (picked == null) return;
 

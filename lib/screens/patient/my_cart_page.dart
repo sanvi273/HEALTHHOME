@@ -1180,7 +1180,7 @@ class _MyCartPageState extends State<MyCartPage> {
 
               subtitle:
                   Text(
-                "upiCardNetBanking".tr(),
+                "${"upiCardNetBanking".tr()} • ${"recommendedPayment".tr()}",
               ),
 
               secondary:
