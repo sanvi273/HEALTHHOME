@@ -9,6 +9,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'firebase_options.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'services/incoming_call_service.dart';
+import 'services/api_service.dart';
 
 import 'screens/onboarding_screen.dart';
 import 'screens/patient/patient_main.dart';
@@ -80,6 +81,9 @@ Future<void> main() async {
 
   // Start the app before permissions, token registration, or other network
   // notification setup. These services must not block the first visible frame.
+  // Start waking the server immediately, before any screen needs it.
+  unawaited(ApiService.warmUpServer());
+
   WidgetsBinding.instance.addPostFrameCallback((_) {
     // Push notifications (calls, orders, prescriptions) use Firebase Cloud
     // Messaging, which is free and already part of the app.

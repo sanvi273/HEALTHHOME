@@ -37,6 +37,21 @@ class ApiService {
   static final http.Client _apiClient = http.Client();
   static const Duration _requestTimeout = Duration(seconds: 90);
 
+  static Future<void>? _warmUp;
+
+  /// Wakes the server as soon as the app opens. On the free hosting plan the
+  /// server sleeps when idle and takes 30-60 s to start; starting it while the
+  /// first screen is shown makes the first real request much faster.
+  /// Never throws and never blocks the UI.
+  static Future<void> warmUpServer() {
+    return _warmUp ??= _apiClient
+        .get(Uri.parse(baseUrl))
+        .timeout(const Duration(seconds: 75))
+        .then<void>((_) {})
+        .catchError((Object _) {})
+        .whenComplete(() => _warmUp = null);
+  }
+
   static Future<http.Response> _get(
     Uri url, {
     Map<String, String>? headers,
