@@ -124,8 +124,6 @@ Future<void> _handleSessionExpired(
     'token',
     'patientName',
     'patientPhone',
-    'authMethod',
-    'userEmail',
   ]) {
     await prefs.remove(key);
   }

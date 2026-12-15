@@ -80,21 +80,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool isLoading = false;
   bool isCompletingPhoneVerification = false;
 
-  // Sign-in method chosen on this screen: one or the other.
-  //   null    -> show "Continue with mobile number" / "Continue with email"
-  //   'phone' -> mobile number + code by SMS (Firebase)
-  //   'email' -> email address + code by email (HealthHome server); a new
-  //              account then adds its details and mobile number once
-  String? authMethod;
-
-  // Email sign-in state.
-  final TextEditingController emailController = TextEditingController();
-  final TextEditingController emailCodeController = TextEditingController();
-  bool emailCodeSent = false;
-  String? emailCodeSentTo;
-  String? verifiedEmail;
-  String? verifiedEmailToken;
-  DateTime? emailResendAllowedAt;
+  // Users log in and sign up with their mobile number and an SMS code.
   PhoneOtpChallenge? phoneOtpChallenge;
   int? otpResendToken;
   int otpRequestGeneration = 0;
@@ -112,8 +98,6 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     phoneController.dispose();
-    emailController.dispose();
-    emailCodeController.dispose();
 
     otpController.dispose();
 
@@ -251,8 +235,6 @@ class _LoginScreenState extends State<LoginScreen> {
                 // =================================================
                 // ================= FULL NAME =====================
                 // =================================================
-
-                if (_showEmailDetailsStep) _buildEmailVerifiedBanner(),
 
                 if (_showSignUpDetails)
                   buildField(
@@ -399,23 +381,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ],
 
-                if (!_isAdmin && authMethod == null) _buildMethodChooser(),
-
-                if (_showEmailDetailsStep) ...[
-                  buildField(
-                    controller: phoneController,
-                    hint: "mobileNumber".tr(),
-                    icon: Icons.phone,
-                    keyboardType: TextInputType.phone,
-                    helperText:
-                        "Used for appointments, orders and deliveries. No SMS code needed.",
-                  ),
-                ],
-
-                if (_showPhoneStep || _showEmailStep) _buildSwitchMethodLink(),
-
-                if (_showEmailStep) _buildEmailStep(),
-
                 if (_showPhoneStep)
                 buildField(
                   controller: phoneController,
@@ -448,13 +413,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ],
                   ),
-                  // Some networks delay or block SMS codes; offer email.
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: isLoading ? null : () => _switchMethod('email'),
-                      icon: const Icon(Icons.email_outlined, size: 18),
-                      label: const Text("Didn't get the SMS? Get a code by email"),
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      "The SMS can take up to a minute. If it doesn't arrive, tap Resend OTP.",
+                      style: TextStyle(color: Colors.grey, fontSize: 13),
                     ),
                   ),
                 ],
@@ -477,7 +440,6 @@ class _LoginScreenState extends State<LoginScreen> {
 // ================= LOGIN BUTTON ==================
 // =================================================
 
-                if (_isAdmin || authMethod != null)
                 SizedBox(
                   width: double.infinity,
                   height: 60,
@@ -498,8 +460,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
                             if (_isAdmin) {
                               await _handleAdminLogin();
-                            } else if (authMethod == 'email') {
-                              await _handleEmailSubmit();
                             } else {
                               await handleSubmit();
                             }
@@ -516,9 +476,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         : Text(
                             _isAdmin
                                 ? "login".tr()
-                                : authMethod == 'email'
-                                    ? _emailButtonLabel
-                                    : _buttonLabel.tr(),
+                                : _buttonLabel.tr(),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 20,
@@ -580,20 +538,8 @@ class _LoginScreenState extends State<LoginScreen> {
   // ====================== HANDLE SUBMIT ====================
   // =========================================================
 
-  bool get _showPhoneStep => !_isAdmin && authMethod == 'phone';
-  bool get _showEmailStep =>
-      !_isAdmin && authMethod == 'email' && verifiedEmailToken == null;
-  // A verified email with no account yet: add details + mobile number.
-  bool get _showEmailDetailsStep =>
-      !_isAdmin && !isLogin && authMethod == 'email' && verifiedEmailToken != null;
-  bool get _showSignUpDetails =>
-      !isLogin && (authMethod == 'phone' || _showEmailDetailsStep);
-
-  String get _emailButtonLabel {
-    if (verifiedEmailToken != null) return "Create account";
-    final email = emailController.text.trim().toLowerCase();
-    return emailCodeSent && emailCodeSentTo == email ? "Verify code" : "Send code";
-  }
+  bool get _showPhoneStep => !_isAdmin;
+  bool get _showSignUpDetails => !_isAdmin && !isLogin;
 
   String get _buttonLabel {
     final currentPhone = _toE164Phone(phoneController.text);
@@ -633,8 +579,6 @@ class _LoginScreenState extends State<LoginScreen> {
     otpRequestGeneration++;
     setState(() {
       isLogin = value;
-      authMethod = null;
-      _resetEmailState();
       phoneOtpChallenge = null;
       otpResendToken = null;
       otpPhoneNumber = null;
@@ -818,326 +762,6 @@ class _LoginScreenState extends State<LoginScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  // =========================================================
-  // ==================== EMAIL SIGN-IN ======================
-  // =========================================================
-  // The HealthHome server emails a 6-digit code. Existing email accounts
-  // log in straight away; new users add their details and mobile number
-  // once (no SMS needed).
-
-  void _showMessage(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  bool _isValidEmail(String email) =>
-      RegExp(r'^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$').hasMatch(email);
-
-  void _resetEmailState() {
-    emailCodeController.clear();
-    emailCodeSent = false;
-    emailCodeSentTo = null;
-    verifiedEmail = null;
-    verifiedEmailToken = null;
-  }
-
-  void _handleEmailChanged(String value) {
-    final email = value.trim().toLowerCase();
-    if (emailCodeSent && emailCodeSentTo != email) {
-      setState(() {
-        emailCodeSent = false;
-        emailCodeController.clear();
-      });
-    } else {
-      setState(() {}); // refresh the button label
-    }
-  }
-
-  Future<void> _sendEmailCode(String email) async {
-    final waitUntil = emailResendAllowedAt;
-    if (waitUntil != null && DateTime.now().isBefore(waitUntil)) {
-      final seconds = waitUntil.difference(DateTime.now()).inSeconds + 1;
-      _showMessage('Please wait $seconds seconds before asking for another code.');
-      return;
-    }
-    setState(() => isLoading = true);
-    try {
-      final response = await ApiService.sendEmailCode(email);
-      if (!mounted) return;
-      final retry = response['retryAfterSeconds'] ?? response['resendAfterSeconds'];
-      if (retry is num) {
-        emailResendAllowedAt = DateTime.now().add(Duration(seconds: retry.toInt()));
-      }
-      if (response['success'] == true) {
-        setState(() {
-          emailCodeSent = true;
-          emailCodeSentTo = email;
-          emailCodeController.clear();
-        });
-        _showMessage(
-          '${response['message'] ?? 'We sent a code to $email.'} Check your inbox and spam folder.',
-        );
-      } else {
-        _showMessage(response['message']?.toString() ?? 'Could not send the code. Please try again.');
-      }
-    } finally {
-      if (mounted) setState(() => isLoading = false);
-    }
-  }
-
-  Future<void> _handleEmailSubmit() async {
-    if (verifiedEmailToken != null) {
-      await _handleEmailSignUp();
-      return;
-    }
-    final email = emailController.text.trim().toLowerCase();
-    if (!_isValidEmail(email)) {
-      _showMessage('Enter a valid email address.');
-      return;
-    }
-    if (!emailCodeSent || emailCodeSentTo != email) {
-      await _sendEmailCode(email);
-      return;
-    }
-    final code = emailCodeController.text.trim();
-    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
-      _showMessage('Enter the 6-digit code from your email.');
-      return;
-    }
-    setState(() => isLoading = true);
-    try {
-      final response = await ApiService.verifyEmailCode(email: email, code: code);
-      if (!mounted) return;
-      if (response['success'] != true) {
-        if (response['code'] == 'EMAIL_CODE_EXPIRED') {
-          setState(() {
-            emailCodeSent = false;
-            emailCodeController.clear();
-          });
-        }
-        _showMessage(response['message']?.toString() ?? 'The code is incorrect.');
-        return;
-      }
-      setState(() {
-        verifiedEmail = email;
-        verifiedEmailToken = response['emailToken']?.toString();
-      });
-      // Logs in if this email has an account; otherwise opens sign-up.
-      await handleLogin('', verifiedEmailToken!);
-    } catch (error) {
-      _showMessage('Something went wrong. Please try again.');
-    } finally {
-      if (mounted) setState(() => isLoading = false);
-    }
-  }
-
-  // New email account: details + mobile number entered once (no SMS).
-  Future<void> _handleEmailSignUp() async {
-    final digits = phoneController.text.replaceAll(RegExp(r'\D'), '');
-    final local = digits.length == 12 && digits.startsWith('91')
-        ? digits.substring(2)
-        : digits;
-    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(local)) {
-      _showMessage("validMobileNumber".tr());
-      return;
-    }
-    setState(() => isLoading = true);
-    try {
-      await handleSignUp(local, verifiedEmailToken!);
-    } catch (error) {
-      _showMessage('Something went wrong. Please try again.');
-    } finally {
-      if (mounted) setState(() => isLoading = false);
-    }
-  }
-
-  void _emailTokenExpired() {
-    setState(() {
-      isLogin = true;
-      _resetEmailState();
-    });
-  }
-
-  Widget _buildEmailStep() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        buildField(
-          controller: emailController,
-          hint: "Email address",
-          icon: Icons.email_outlined,
-          keyboardType: TextInputType.emailAddress,
-          onChanged: _handleEmailChanged,
-        ),
-        if (emailCodeSent) ...[
-          buildField(
-            controller: emailCodeController,
-            hint: "Enter the 6-digit code",
-            icon: Icons.mark_email_read_outlined,
-            keyboardType: TextInputType.number,
-            maxLength: 6,
-          ),
-          Row(
-            children: [
-              TextButton(
-                onPressed: isLoading
-                    ? null
-                    : () => _sendEmailCode(emailController.text.trim().toLowerCase()),
-                child: const Text("Resend code"),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: isLoading
-                    ? null
-                    : () => setState(() {
-                          emailCodeSent = false;
-                          emailCodeController.clear();
-                        }),
-                child: const Text("Change email"),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 20),
-            child: Text(
-              "Code sent to ${emailCodeSentTo ?? ''}. Check your inbox and spam folder.",
-              style: const TextStyle(color: Colors.grey),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _methodButton({
-    required String label,
-    required Widget leading,
-    required VoidCallback? onPressed,
-    bool loading = false,
-    bool filled = false,
-  }) {
-    return SizedBox(
-      height: 58,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          backgroundColor: filled ? const Color(0xff00C2CB) : Colors.white,
-          foregroundColor: filled ? Colors.white : Colors.black87,
-          side: BorderSide(
-            color: filled ? const Color(0xff00C2CB) : Colors.grey.shade300,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-        ),
-        child: loading
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2.5),
-              )
-            : Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  leading,
-                  const SizedBox(width: 12),
-                  Text(
-                    label,
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
-      ),
-    );
-  }
-
-  Widget _buildMethodChooser() {
-    final busy = isLoading;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _methodButton(
-          label: isLogin ? 'Continue with mobile number' : 'Sign up with mobile number',
-          filled: true,
-          onPressed: busy ? null : () => _switchMethod('phone'),
-          leading: const Icon(Icons.phone_iphone, color: Colors.white),
-        ),
-        const SizedBox(height: 14),
-        _methodButton(
-          label: isLogin ? 'Continue with email' : 'Sign up with email',
-          onPressed: busy ? null : () => _switchMethod('email'),
-          leading: const Icon(Icons.email_outlined, color: Color(0xff00A3AB)),
-        ),
-        const SizedBox(height: 14),
-        Text(
-          isLogin
-              ? 'Use the same method you signed up with.'
-              : 'Choose one. You will use the same method to log in next time.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
-        ),
-        const SizedBox(height: 22),
-      ],
-    );
-  }
-
-  Widget _buildEmailVerifiedBanner() {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 18),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xffE6FAFB),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.verified_user, color: Color(0xff00A3AB)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Email verified: ${verifiedEmail ?? ''}. Add your details and mobile number to finish.',
-              style: const TextStyle(fontSize: 14, color: Color(0xff00727A)),
-            ),
-          ),
-          TextButton(
-            onPressed: isLoading ? null : () => _switchMethod(null),
-            child: const Text('Change'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSwitchMethodLink() {
-    final toEmail = authMethod == 'phone';
-    return Align(
-      alignment: Alignment.centerRight,
-      child: TextButton.icon(
-        onPressed: isLoading ? null : () => _switchMethod(toEmail ? 'email' : 'phone'),
-        icon: const Icon(Icons.swap_horiz, size: 18),
-        label: Text(toEmail ? 'Use email instead' : 'Use mobile number instead'),
-      ),
-    );
-  }
-
-  // Switches between mobile number, email, or back to the choice buttons.
-  Future<void> _switchMethod(String? method) async {
-    FocusManager.instance.primaryFocus?.unfocus();
-    otpRequestGeneration++;
-    if (authMethod == 'phone') await PhoneAuthService.signOut();
-    if (!mounted) return;
-    setState(() {
-      authMethod = method;
-      _resetEmailState();
-      phoneOtpChallenge = null;
-      otpResendToken = null;
-      otpPhoneNumber = null;
-      verifiedFirebaseIdToken = null;
-      verifiedPhoneNumber = null;
-      otpController.clear();
-    });
-  }
-
   Future<void> handleSubmit() async {
     final phone = phoneController.text.trim();
     final e164Phone = _toE164Phone(phone);
@@ -1195,14 +819,10 @@ class _LoginScreenState extends State<LoginScreen> {
     bool continueToSignUp = false,
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    final viaEmail = authMethod == 'email';
     final response = await ApiService.loginUser(
-      // Email sign-in reuses its email token; phone sign-in asks Firebase
-      // for a fresh ID token on retry.
-      idToken: retryAfterTerms && !viaEmail
+      idToken: retryAfterTerms
           ? await PhoneAuthService.currentIdToken()
           : firebaseIdToken,
-      viaEmail: viaEmail,
       role: widget.role,
       termsAcceptanceToken:
           prefs.getString('termsAcceptanceToken_${widget.role.toLowerCase()}'),
@@ -1237,16 +857,6 @@ class _LoginScreenState extends State<LoginScreen> {
           );
         }
         return;
-      }
-
-      if (response['code'] == 'ACCOUNT_NOT_FOUND' && viaEmail) {
-        setState(() => isLogin = false);
-        _showMessage('Email verified. Add your details and mobile number to create your account.');
-        return;
-      }
-
-      if (response['code'] == 'EMAIL_TOKEN_INVALID') {
-        _emailTokenExpired();
       }
 
       if (response['code'] == 'ACCOUNT_NOT_FOUND') {
@@ -1336,19 +946,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // Shared by phone-OTP login and admin password login once the server has
   // accepted the sign-in and returned a token and user.
-  // Remembered so that confirming account deletion uses the same method
-  // (a code by SMS or a code by email).
-  Future<void> _rememberSignInMethod(SharedPreferences prefs, dynamic user) async {
-    if (_isAdmin) return;
-    await prefs.setString("authMethod", authMethod == 'email' ? 'email' : 'phone');
-    final email = user is Map ? user["email"]?.toString() ?? '' : '';
-    if (authMethod == 'email' && email.isNotEmpty) {
-      await prefs.setString("userEmail", email);
-    } else {
-      await prefs.remove("userEmail");
-    }
-  }
-
   Future<void> _finishSuccessfulLogin(Map<String, dynamic> response) async {
     final prefs = await SharedPreferences.getInstance();
 
@@ -1388,7 +985,6 @@ class _LoginScreenState extends State<LoginScreen> {
       "token",
       loginToken,
     );
-    await _rememberSignInMethod(prefs, user);
     await _clearSavedTermsAcceptance(prefs);
 
     await prefs.setBool(
@@ -2048,12 +1644,10 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     final prefs = await SharedPreferences.getInstance();
-    final viaEmail = authMethod == 'email';
     final initiation = await ApiService.registerUser(
-      idToken: retryAfterTerms && !viaEmail
+      idToken: retryAfterTerms
           ? await PhoneAuthService.currentIdToken()
           : firebaseIdToken,
-      viaEmail: viaEmail,
       name: name,
       role: widget.role.toLowerCase(),
       label: selectedAddressLabel,
@@ -2064,9 +1658,6 @@ class _LoginScreenState extends State<LoginScreen> {
       pincode: pincodeController.text.trim(),
       latitude: selectedLatitude,
       longitude: selectedLongitude,
-      // Email accounts send the mobile number entered once at sign-up;
-      // phone accounts use the number Firebase verified by SMS.
-      phone: viaEmail ? phone : null,
       termsAcceptanceToken:
           prefs.getString('termsAcceptanceToken_${widget.role.toLowerCase()}'),
     );
@@ -2097,14 +1688,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       if (initiation['code'] == 'ACCOUNT_ALREADY_EXISTS') {
-        setState(() {
-          isLogin = true;
-          authMethod = null;
-          _resetEmailState();
-        });
-      }
-      if (initiation['code'] == 'EMAIL_TOKEN_INVALID') {
-        _emailTokenExpired();
+        setState(() => isLogin = true);
       }
       if (initiation['code'] == 'FIREBASE_ID_TOKEN_INVALID') {
         _clearPhoneVerification();
@@ -2149,7 +1733,6 @@ class _LoginScreenState extends State<LoginScreen> {
     final userName = user["name"]?.toString() ?? name;
     final userPhone = user["phone"]?.toString() ?? phone;
     await prefs.setString("token", token);
-    await _rememberSignInMethod(prefs, user);
     await prefs.setBool("isLoggedIn", true);
     await prefs.setString("userName", userName);
     await prefs.setString("userPhone", userPhone);
