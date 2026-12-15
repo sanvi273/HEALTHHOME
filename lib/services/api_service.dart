@@ -153,7 +153,11 @@ class ApiService {
         _publicListCache[listKey] = _CacheEntry(response, DateTime.now());
       }
       return response;
-    }).whenComplete(() => _inFlightGets.remove(key));
+    }).whenComplete(() {
+      // Block body on purpose: returning the removed Future here would make
+      // this request wait for itself and never finish.
+      _inFlightGets.remove(key);
+    });
     _inFlightGets[key] = request;
     return request;
   }
@@ -1623,7 +1627,9 @@ class ApiService {
         _doctorReportCache.remove(_doctorReportCache.keys.first);
       }
       return bytes;
-    }).whenComplete(() => _doctorReportInFlight.remove(key));
+    }).whenComplete(() {
+      _doctorReportInFlight.remove(key);
+    });
 
     _doctorReportInFlight[key] = request;
     return request;
