@@ -280,13 +280,18 @@ class ApiService {
   // AUTH
   // ============================================================
 
+  // Phone accounts confirm with a Firebase ID token; email accounts with
+  // the email token from verifyEmailCode.
   static Future<Map<String, dynamic>> deleteAccount({
-    required String idToken,
+    String? idToken,
+    String? emailToken,
   }) async {
     final response = await _delete(
       Uri.parse("$baseUrl/api/account"),
       headers: await _getAuthHeaders(),
-      body: jsonEncode({"idToken": idToken}),
+      body: jsonEncode(
+        emailToken != null ? {"emailToken": emailToken} : {"idToken": idToken},
+      ),
     );
 
     Map<String, dynamic> data = {};
@@ -428,6 +433,7 @@ class ApiService {
     double? longitude,
     String? phone,
     String? termsAcceptanceToken,
+    bool viaEmail = false,
   }) async {
     try {
       final response = await _post(
@@ -436,7 +442,9 @@ class ApiService {
           "Content-Type": "application/json",
         },
         body: jsonEncode({
-          "idToken": idToken,
+          // Phone sign-up sends the Firebase ID token; email sign-up sends
+          // the email token from verifyEmailCode.
+          (viaEmail ? "emailToken" : "idToken"): idToken,
           "name": name,
           "role": role,
           "label": label,
@@ -470,6 +478,7 @@ class ApiService {
     required String idToken,
     required String role,
     String? termsAcceptanceToken,
+    bool viaEmail = false,
   }) async {
     final response = await _post(
       Uri.parse("$baseUrl/api/auth/login"),
@@ -477,7 +486,7 @@ class ApiService {
         "Content-Type": "application/json",
       },
       body: jsonEncode({
-        "idToken": idToken,
+        (viaEmail ? "emailToken" : "idToken"): idToken,
         "role": role.trim().toLowerCase() == "lab"
             ? "laboratory"
             : role.trim().toLowerCase(),
@@ -487,6 +496,52 @@ class ApiService {
     );
 
     return Map<String, dynamic>.from(jsonDecode(response.body));
+  }
+
+  // ============================================================
+  // EMAIL SIGN-IN CODE
+  // ============================================================
+  // The server emails a 6-digit code; verifying it returns an email token
+  // that loginUser/registerUser accept in place of a Firebase ID token.
+
+  static Future<Map<String, dynamic>> sendEmailCode(String email) {
+    return _emailCodeRequest("send-code", {"email": email.trim()});
+  }
+
+  static Future<Map<String, dynamic>> verifyEmailCode({
+    required String email,
+    required String code,
+  }) {
+    return _emailCodeRequest(
+      "verify-code",
+      {"email": email.trim(), "code": code.trim()},
+    );
+  }
+
+  static Future<Map<String, dynamic>> _emailCodeRequest(
+    String action,
+    Map<String, String> body,
+  ) async {
+    try {
+      final response = await _post(
+        Uri.parse("$baseUrl/api/auth/email/$action"),
+        headers: {"Content-Type": "application/json"},
+        body: jsonEncode(body),
+      );
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } on FormatException {
+      // Not JSON: older server without email sign-in.
+    } catch (_) {
+      return {
+        "success": false,
+        "message": "Check your internet connection and try again.",
+      };
+    }
+    return {
+      "success": false,
+      "message": "Email sign-in is not available right now. Please use your mobile number.",
+    };
   }
 
   // Admin accounts sign in with email/phone + password (no OTP).

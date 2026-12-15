@@ -61,8 +61,17 @@ class _DeleteAccountButtonState extends State<DeleteAccountButton> {
     setState(() => _deleting = true);
 
     try {
-      final idToken = await PhoneAuthService.currentIdToken();
-      await ApiService.deleteAccount(idToken: idToken);
+      final prefs = await SharedPreferences.getInstance();
+      final email = prefs.getString('userEmail') ?? '';
+      if (prefs.getString('authMethod') == 'email' && email.isNotEmpty) {
+        // Email accounts confirm with a fresh code sent to their email.
+        final emailToken = await _confirmWithEmailCode(email);
+        if (emailToken == null) return; // cancelled
+        await ApiService.deleteAccount(emailToken: emailToken);
+      } else {
+        final idToken = await PhoneAuthService.currentIdToken();
+        await ApiService.deleteAccount(idToken: idToken);
+      }
 
       await PhoneAuthService.signOut();
 
@@ -72,7 +81,6 @@ class _DeleteAccountButtonState extends State<DeleteAccountButton> {
         // Local device cleanup must not block account deletion.
       }
 
-      final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
 
       if (!mounted) return;
@@ -98,6 +106,71 @@ class _DeleteAccountButtonState extends State<DeleteAccountButton> {
       );
     } finally {
       if (mounted) setState(() => _deleting = false);
+    }
+  }
+
+  // Sends a code to the account email and asks for it. Returns the email
+  // token, or null if the user cancelled.
+  Future<String?> _confirmWithEmailCode(String email) async {
+    final sent = await ApiService.sendEmailCode(email);
+    if (sent['success'] != true) {
+      throw Exception(sent['message']?.toString() ?? 'Could not send the code.');
+    }
+    if (!mounted) return null;
+    final codeController = TextEditingController();
+    try {
+      while (true) {
+        final code = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            title: const Text('Confirm with email code'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('We sent a 6-digit code to $email.'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: codeController,
+                  keyboardType: TextInputType.number,
+                  maxLength: 6,
+                  autofocus: true,
+                  decoration: const InputDecoration(hintText: '6-digit code'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: Text('deleteAccountCancel'.tr()),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(dialogContext, codeController.text.trim()),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.red,
+                  foregroundColor: Colors.white,
+                ),
+                child: Text('deleteAccountConfirm'.tr()),
+              ),
+            ],
+          ),
+        );
+        if (code == null) return null;
+        final result = await ApiService.verifyEmailCode(email: email, code: code);
+        if (result['success'] == true) return result['emailToken']?.toString();
+        if (!mounted) return null;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(result['message']?.toString() ?? 'Wrong code.')),
+        );
+        if (result['code'] == 'EMAIL_CODE_EXPIRED') return null;
+        codeController.clear();
+      }
+    } finally {
+      // Wait for the dialog's closing animation before disposing, otherwise
+      // the closing text field uses a disposed controller (red screen).
+      Future.delayed(const Duration(milliseconds: 500), codeController.dispose);
     }
   }
 

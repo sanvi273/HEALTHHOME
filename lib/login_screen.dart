@@ -80,18 +80,21 @@ class _LoginScreenState extends State<LoginScreen> {
   bool isLoading = false;
   bool isCompletingPhoneVerification = false;
 
-  // Google sign-in is the main login. When the Google account has no phone
-  // number yet, the next OTP links the phone to it once (isGoogleLinking);
-  // later Google sign-ins then need no SMS.
-  bool isGoogleLoading = false;
-  bool isGoogleLinking = false; // legacy phone-to-Google linking (unused)
-  String? googleEmail;
-
-  // Sign-in method chosen on this screen, like Instagram: one or the other.
-  //   null     -> show "Continue with Google" / "Continue with mobile number"
-  //   'phone'  -> mobile number + OTP
-  //   'google' -> Google verified; new account needs details + mobile number
+  // Sign-in method chosen on this screen: one or the other.
+  //   null    -> show "Continue with mobile number" / "Continue with email"
+  //   'phone' -> mobile number + code by SMS (Firebase)
+  //   'email' -> email address + code by email (HealthHome server); a new
+  //              account then adds its details and mobile number once
   String? authMethod;
+
+  // Email sign-in state.
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController emailCodeController = TextEditingController();
+  bool emailCodeSent = false;
+  String? emailCodeSentTo;
+  String? verifiedEmail;
+  String? verifiedEmailToken;
+  DateTime? emailResendAllowedAt;
   PhoneOtpChallenge? phoneOtpChallenge;
   int? otpResendToken;
   int otpRequestGeneration = 0;
@@ -109,6 +112,8 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     phoneController.dispose();
+    emailController.dispose();
+    emailCodeController.dispose();
 
     otpController.dispose();
 
@@ -247,9 +252,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 // ================= FULL NAME =====================
                 // =================================================
 
-                if (_showGooglePhoneStep) _buildGoogleAccountBanner(),
+                if (_showEmailDetailsStep) _buildEmailVerifiedBanner(),
 
-                if (!isLogin && authMethod != null)
+                if (_showSignUpDetails)
                   buildField(
                     controller: nameController,
                     hint: "fullName".tr(),
@@ -261,7 +266,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 // ================= ADDRESS =======================
                 // =================================================
 
-                if (!isLogin && authMethod != null) ...[
+                if (_showSignUpDetails) ...[
                   const SizedBox(height: 5),
                   DropdownButtonFormField<String>(
                     initialValue: selectedAddressLabel,
@@ -396,18 +401,20 @@ class _LoginScreenState extends State<LoginScreen> {
 
                 if (!_isAdmin && authMethod == null) _buildMethodChooser(),
 
-                if (_showGooglePhoneStep) ...[
+                if (_showEmailDetailsStep) ...[
                   buildField(
                     controller: phoneController,
                     hint: "mobileNumber".tr(),
                     icon: Icons.phone,
                     keyboardType: TextInputType.phone,
                     helperText:
-                        "Used for appointments, orders and deliveries. No OTP needed.",
+                        "Used for appointments, orders and deliveries. No SMS code needed.",
                   ),
                 ],
 
-                if (_showPhoneStep) _buildSwitchMethodLink(),
+                if (_showPhoneStep || _showEmailStep) _buildSwitchMethodLink(),
+
+                if (_showEmailStep) _buildEmailStep(),
 
                 if (_showPhoneStep)
                 buildField(
@@ -440,6 +447,15 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: Text("changePhone".tr()),
                       ),
                     ],
+                  ),
+                  // Some networks delay or block SMS codes; offer email.
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: isLoading ? null : () => _switchMethod('email'),
+                      icon: const Icon(Icons.email_outlined, size: 18),
+                      label: const Text("Didn't get the SMS? Get a code by email"),
+                    ),
                   ),
                 ],
                 if (_showPhoneStep &&
@@ -482,8 +498,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
                             if (_isAdmin) {
                               await _handleAdminLogin();
-                            } else if (authMethod == 'google') {
-                              await _handleGoogleSignUp();
+                            } else if (authMethod == 'email') {
+                              await _handleEmailSubmit();
                             } else {
                               await handleSubmit();
                             }
@@ -500,8 +516,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         : Text(
                             _isAdmin
                                 ? "login".tr()
-                                : authMethod == 'google'
-                                    ? "Create account"
+                                : authMethod == 'email'
+                                    ? _emailButtonLabel
                                     : _buttonLabel.tr(),
                             style: const TextStyle(
                               color: Colors.white,
@@ -564,10 +580,20 @@ class _LoginScreenState extends State<LoginScreen> {
   // ====================== HANDLE SUBMIT ====================
   // =========================================================
 
-  // Login and sign-up offer both Google and mobile OTP. Google sign-in skips
-  // the SMS once the phone number is linked to the Google account.
   bool get _showPhoneStep => !_isAdmin && authMethod == 'phone';
-  bool get _showGooglePhoneStep => !_isAdmin && authMethod == 'google';
+  bool get _showEmailStep =>
+      !_isAdmin && authMethod == 'email' && verifiedEmailToken == null;
+  // A verified email with no account yet: add details + mobile number.
+  bool get _showEmailDetailsStep =>
+      !_isAdmin && !isLogin && authMethod == 'email' && verifiedEmailToken != null;
+  bool get _showSignUpDetails =>
+      !isLogin && (authMethod == 'phone' || _showEmailDetailsStep);
+
+  String get _emailButtonLabel {
+    if (verifiedEmailToken != null) return "Create account";
+    final email = emailController.text.trim().toLowerCase();
+    return emailCodeSent && emailCodeSentTo == email ? "Verify code" : "Send code";
+  }
 
   String get _buttonLabel {
     final currentPhone = _toE164Phone(phoneController.text);
@@ -608,6 +634,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() {
       isLogin = value;
       authMethod = null;
+      _resetEmailState();
       phoneOtpChallenge = null;
       otpResendToken = null;
       otpPhoneNumber = null;
@@ -651,7 +678,6 @@ class _LoginScreenState extends State<LoginScreen> {
       final challenge = await PhoneAuthService.sendCode(
         e164Phone,
         forceResendingToken: resend ? otpResendToken : null,
-        linkToCurrentUser: isGoogleLinking,
         onAutoVerified: (credential) {
           unawaited(_completeAutomatically(credential, e164Phone, generation));
         },
@@ -701,7 +727,6 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final verifiedUser = await PhoneAuthService.signInAutomatically(
         credential,
-        linkToCurrentUser: isGoogleLinking,
       );
       await _acceptVerifiedCredential(verifiedUser, e164Phone, generation);
     } catch (error) {
@@ -741,7 +766,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submitVerifiedPhone(String e164Phone, String idToken) async {
     final inputPhone = phoneController.text.trim();
-    if (isLogin || isGoogleLinking) {
+    if (isLogin) {
       // An existing account is logged in straight away; a new number
       // continues to sign-up (from the sign-up page) with the same token.
       await handleLogin(
@@ -794,75 +819,194 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   // =========================================================
-  // ================== GOOGLE SIGN-IN =======================
+  // ==================== EMAIL SIGN-IN ======================
   // =========================================================
-  // Google verifies the user's Gmail. Existing accounts log in straight
-  // away (no OTP). New users fill in their details and mobile number once.
+  // The HealthHome server emails a 6-digit code. Existing email accounts
+  // log in straight away; new users add their details and mobile number
+  // once (no SMS needed).
 
-  Future<void> _handleGoogleSignIn() async {
-    if (isLoading || isGoogleLoading) return;
-    setState(() => isGoogleLoading = true);
-    try {
-      final result = await PhoneAuthService.signInWithGoogle();
-      if (result == null || !mounted) return; // account picker closed
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
 
-      final idToken = await PhoneAuthService.currentIdToken();
-      if (!mounted) return;
+  bool _isValidEmail(String email) =>
+      RegExp(r'^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$').hasMatch(email);
+
+  void _resetEmailState() {
+    emailCodeController.clear();
+    emailCodeSent = false;
+    emailCodeSentTo = null;
+    verifiedEmail = null;
+    verifiedEmailToken = null;
+  }
+
+  void _handleEmailChanged(String value) {
+    final email = value.trim().toLowerCase();
+    if (emailCodeSent && emailCodeSentTo != email) {
       setState(() {
-        googleEmail = result.user?.email ?? PhoneAuthService.currentUserEmail;
-        phoneOtpChallenge = null;
-        verifiedFirebaseIdToken = null;
-        verifiedPhoneNumber = null;
-        otpController.clear();
+        emailCodeSent = false;
+        emailCodeController.clear();
       });
-      // Log in if this Google account already has a HealthHome account;
-      // otherwise handleLogin opens the sign-up details for Google.
-      await handleLogin('', idToken, viaGoogle: true);
-    } catch (error) {
-      if (!mounted) return;
-      final message = error is FirebaseAuthException
-          ? switch (error.code) {
-              'network-request-failed' =>
-                'Check your internet connection and try again.',
-              'user-disabled' => 'This Google account has been disabled.',
-              _ => 'Google sign-in failed (${error.code}). You can use your mobile number instead.',
-            }
-          : 'Google sign-in failed. You can use your mobile number instead.';
-      debugPrint('GOOGLE SIGN-IN UI ERROR $error');
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-    } finally {
-      if (mounted) setState(() => isGoogleLoading = false);
+    } else {
+      setState(() {}); // refresh the button label
     }
   }
 
-  // New Google account: details + mobile number entered once (no OTP).
-  Future<void> _handleGoogleSignUp() async {
+  Future<void> _sendEmailCode(String email) async {
+    final waitUntil = emailResendAllowedAt;
+    if (waitUntil != null && DateTime.now().isBefore(waitUntil)) {
+      final seconds = waitUntil.difference(DateTime.now()).inSeconds + 1;
+      _showMessage('Please wait $seconds seconds before asking for another code.');
+      return;
+    }
+    setState(() => isLoading = true);
+    try {
+      final response = await ApiService.sendEmailCode(email);
+      if (!mounted) return;
+      final retry = response['retryAfterSeconds'] ?? response['resendAfterSeconds'];
+      if (retry is num) {
+        emailResendAllowedAt = DateTime.now().add(Duration(seconds: retry.toInt()));
+      }
+      if (response['success'] == true) {
+        setState(() {
+          emailCodeSent = true;
+          emailCodeSentTo = email;
+          emailCodeController.clear();
+        });
+        _showMessage(
+          '${response['message'] ?? 'We sent a code to $email.'} Check your inbox and spam folder.',
+        );
+      } else {
+        _showMessage(response['message']?.toString() ?? 'Could not send the code. Please try again.');
+      }
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  Future<void> _handleEmailSubmit() async {
+    if (verifiedEmailToken != null) {
+      await _handleEmailSignUp();
+      return;
+    }
+    final email = emailController.text.trim().toLowerCase();
+    if (!_isValidEmail(email)) {
+      _showMessage('Enter a valid email address.');
+      return;
+    }
+    if (!emailCodeSent || emailCodeSentTo != email) {
+      await _sendEmailCode(email);
+      return;
+    }
+    final code = emailCodeController.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+      _showMessage('Enter the 6-digit code from your email.');
+      return;
+    }
+    setState(() => isLoading = true);
+    try {
+      final response = await ApiService.verifyEmailCode(email: email, code: code);
+      if (!mounted) return;
+      if (response['success'] != true) {
+        if (response['code'] == 'EMAIL_CODE_EXPIRED') {
+          setState(() {
+            emailCodeSent = false;
+            emailCodeController.clear();
+          });
+        }
+        _showMessage(response['message']?.toString() ?? 'The code is incorrect.');
+        return;
+      }
+      setState(() {
+        verifiedEmail = email;
+        verifiedEmailToken = response['emailToken']?.toString();
+      });
+      // Logs in if this email has an account; otherwise opens sign-up.
+      await handleLogin('', verifiedEmailToken!);
+    } catch (error) {
+      _showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  // New email account: details + mobile number entered once (no SMS).
+  Future<void> _handleEmailSignUp() async {
     final digits = phoneController.text.replaceAll(RegExp(r'\D'), '');
     final local = digits.length == 12 && digits.startsWith('91')
         ? digits.substring(2)
         : digits;
     if (!RegExp(r'^[6-9]\d{9}$').hasMatch(local)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("validMobileNumber".tr())),
-      );
+      _showMessage("validMobileNumber".tr());
       return;
     }
     setState(() => isLoading = true);
     try {
-      final idToken = await PhoneAuthService.currentIdToken();
-      await handleSignUp(local, idToken);
+      await handleSignUp(local, verifiedEmailToken!);
     } catch (error) {
-      if (!mounted) return;
-      // Google session expired: ask them to choose Google again.
-      setState(() => authMethod = null);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Your Google sign-in expired. Tap Continue with Google again.'),
-        ),
-      );
+      _showMessage('Something went wrong. Please try again.');
     } finally {
       if (mounted) setState(() => isLoading = false);
     }
+  }
+
+  void _emailTokenExpired() {
+    setState(() {
+      isLogin = true;
+      _resetEmailState();
+    });
+  }
+
+  Widget _buildEmailStep() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        buildField(
+          controller: emailController,
+          hint: "Email address",
+          icon: Icons.email_outlined,
+          keyboardType: TextInputType.emailAddress,
+          onChanged: _handleEmailChanged,
+        ),
+        if (emailCodeSent) ...[
+          buildField(
+            controller: emailCodeController,
+            hint: "Enter the 6-digit code",
+            icon: Icons.mark_email_read_outlined,
+            keyboardType: TextInputType.number,
+            maxLength: 6,
+          ),
+          Row(
+            children: [
+              TextButton(
+                onPressed: isLoading
+                    ? null
+                    : () => _sendEmailCode(emailController.text.trim().toLowerCase()),
+                child: const Text("Resend code"),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: isLoading
+                    ? null
+                    : () => setState(() {
+                          emailCodeSent = false;
+                          emailCodeController.clear();
+                        }),
+                child: const Text("Change email"),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 20),
+            child: Text(
+              "Code sent to ${emailCodeSentTo ?? ''}. Check your inbox and spam folder.",
+              style: const TextStyle(color: Colors.grey),
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _methodButton({
@@ -908,34 +1052,21 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _buildMethodChooser() {
-    final busy = isLoading || isGoogleLoading;
+    final busy = isLoading;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _methodButton(
-          label: isLogin ? 'Continue with Google' : 'Sign up with Google',
-          loading: isGoogleLoading,
-          onPressed: busy ? null : _handleGoogleSignIn,
-          leading: Container(
-            width: 26,
-            height: 26,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: Colors.grey.shade300),
-            ),
-            child: const Text(
-              'G',
-              style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xff4285F4)),
-            ),
-          ),
+          label: isLogin ? 'Continue with mobile number' : 'Sign up with mobile number',
+          filled: true,
+          onPressed: busy ? null : () => _switchMethod('phone'),
+          leading: const Icon(Icons.phone_iphone, color: Colors.white),
         ),
         const SizedBox(height: 14),
         _methodButton(
-          label: isLogin ? 'Continue with mobile number' : 'Sign up with mobile number',
-          filled: true,
-          onPressed: busy ? null : () => setState(() => authMethod = 'phone'),
-          leading: const Icon(Icons.phone_iphone, color: Colors.white),
+          label: isLogin ? 'Continue with email' : 'Sign up with email',
+          onPressed: busy ? null : () => _switchMethod('email'),
+          leading: const Icon(Icons.email_outlined, color: Color(0xff00A3AB)),
         ),
         const SizedBox(height: 14),
         Text(
@@ -950,7 +1081,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildGoogleAccountBanner() {
+  Widget _buildEmailVerifiedBanner() {
     return Container(
       margin: const EdgeInsets.only(bottom: 18),
       padding: const EdgeInsets.all(14),
@@ -964,12 +1095,12 @@ class _LoginScreenState extends State<LoginScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Verified with Google: ${googleEmail ?? 'your Google account'}. Add your details and mobile number to finish.',
+              'Email verified: ${verifiedEmail ?? ''}. Add your details and mobile number to finish.',
               style: const TextStyle(fontSize: 14, color: Color(0xff00727A)),
             ),
           ),
           TextButton(
-            onPressed: isLoading ? null : _useAnotherMethod,
+            onPressed: isLoading ? null : () => _switchMethod(null),
             child: const Text('Change'),
           ),
         ],
@@ -978,23 +1109,26 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _buildSwitchMethodLink() {
+    final toEmail = authMethod == 'phone';
     return Align(
       alignment: Alignment.centerRight,
       child: TextButton.icon(
-        onPressed: isLoading ? null : _useAnotherMethod,
+        onPressed: isLoading ? null : () => _switchMethod(toEmail ? 'email' : 'phone'),
         icon: const Icon(Icons.swap_horiz, size: 18),
-        label: const Text('Use Google instead'),
+        label: Text(toEmail ? 'Use email instead' : 'Use mobile number instead'),
       ),
     );
   }
 
-  Future<void> _useAnotherMethod() async {
+  // Switches between mobile number, email, or back to the choice buttons.
+  Future<void> _switchMethod(String? method) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     otpRequestGeneration++;
-    await PhoneAuthService.signOut();
+    if (authMethod == 'phone') await PhoneAuthService.signOut();
     if (!mounted) return;
     setState(() {
-      authMethod = null;
-      googleEmail = null;
+      authMethod = method;
+      _resetEmailState();
       phoneOtpChallenge = null;
       otpResendToken = null;
       otpPhoneNumber = null;
@@ -1035,7 +1169,6 @@ class _LoginScreenState extends State<LoginScreen> {
           final verifiedUser = await PhoneAuthService.confirmCode(
             phoneOtpChallenge!,
             code,
-            linkToCurrentUser: isGoogleLinking,
           );
           await _acceptVerifiedCredential(verifiedUser, e164Phone, generation);
         } finally {
@@ -1060,13 +1193,16 @@ class _LoginScreenState extends State<LoginScreen> {
     String firebaseIdToken, {
     bool retryAfterTerms = false,
     bool continueToSignUp = false,
-    bool viaGoogle = false,
   }) async {
     final prefs = await SharedPreferences.getInstance();
+    final viaEmail = authMethod == 'email';
     final response = await ApiService.loginUser(
-      idToken: retryAfterTerms
+      // Email sign-in reuses its email token; phone sign-in asks Firebase
+      // for a fresh ID token on retry.
+      idToken: retryAfterTerms && !viaEmail
           ? await PhoneAuthService.currentIdToken()
           : firebaseIdToken,
+      viaEmail: viaEmail,
       role: widget.role,
       termsAcceptanceToken:
           prefs.getString('termsAcceptanceToken_${widget.role.toLowerCase()}'),
@@ -1098,24 +1234,19 @@ class _LoginScreenState extends State<LoginScreen> {
             firebaseIdToken,
             retryAfterTerms: true,
             continueToSignUp: continueToSignUp,
-            viaGoogle: viaGoogle,
           );
         }
         return;
       }
 
-      if (response['code'] == 'ACCOUNT_NOT_FOUND' &&
-          (viaGoogle || response['method'] == 'google')) {
-        setState(() {
-          isLogin = false;
-          authMethod = 'google';
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Google account verified. Add your details and mobile number to create your account.'),
-          ),
-        );
+      if (response['code'] == 'ACCOUNT_NOT_FOUND' && viaEmail) {
+        setState(() => isLogin = false);
+        _showMessage('Email verified. Add your details and mobile number to create your account.');
         return;
+      }
+
+      if (response['code'] == 'EMAIL_TOKEN_INVALID') {
+        _emailTokenExpired();
       }
 
       if (response['code'] == 'ACCOUNT_NOT_FOUND') {
@@ -1205,6 +1336,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
   // Shared by phone-OTP login and admin password login once the server has
   // accepted the sign-in and returned a token and user.
+  // Remembered so that confirming account deletion uses the same method
+  // (a code by SMS or a code by email).
+  Future<void> _rememberSignInMethod(SharedPreferences prefs, dynamic user) async {
+    if (_isAdmin) return;
+    await prefs.setString("authMethod", authMethod == 'email' ? 'email' : 'phone');
+    final email = user is Map ? user["email"]?.toString() ?? '' : '';
+    if (authMethod == 'email' && email.isNotEmpty) {
+      await prefs.setString("userEmail", email);
+    } else {
+      await prefs.remove("userEmail");
+    }
+  }
+
   Future<void> _finishSuccessfulLogin(Map<String, dynamic> response) async {
     final prefs = await SharedPreferences.getInstance();
 
@@ -1244,6 +1388,7 @@ class _LoginScreenState extends State<LoginScreen> {
       "token",
       loginToken,
     );
+    await _rememberSignInMethod(prefs, user);
     await _clearSavedTermsAcceptance(prefs);
 
     await prefs.setBool(
@@ -1903,10 +2048,12 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     final prefs = await SharedPreferences.getInstance();
+    final viaEmail = authMethod == 'email';
     final initiation = await ApiService.registerUser(
-      idToken: retryAfterTerms
+      idToken: retryAfterTerms && !viaEmail
           ? await PhoneAuthService.currentIdToken()
           : firebaseIdToken,
+      viaEmail: viaEmail,
       name: name,
       role: widget.role.toLowerCase(),
       label: selectedAddressLabel,
@@ -1917,9 +2064,9 @@ class _LoginScreenState extends State<LoginScreen> {
       pincode: pincodeController.text.trim(),
       latitude: selectedLatitude,
       longitude: selectedLongitude,
-      // Google accounts send the mobile number entered once at sign-up;
-      // phone accounts use the OTP-verified number from Firebase.
-      phone: authMethod == 'google' ? phone : null,
+      // Email accounts send the mobile number entered once at sign-up;
+      // phone accounts use the number Firebase verified by SMS.
+      phone: viaEmail ? phone : null,
       termsAcceptanceToken:
           prefs.getString('termsAcceptanceToken_${widget.role.toLowerCase()}'),
     );
@@ -1953,7 +2100,11 @@ class _LoginScreenState extends State<LoginScreen> {
         setState(() {
           isLogin = true;
           authMethod = null;
+          _resetEmailState();
         });
+      }
+      if (initiation['code'] == 'EMAIL_TOKEN_INVALID') {
+        _emailTokenExpired();
       }
       if (initiation['code'] == 'FIREBASE_ID_TOKEN_INVALID') {
         _clearPhoneVerification();
@@ -1998,6 +2149,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final userName = user["name"]?.toString() ?? name;
     final userPhone = user["phone"]?.toString() ?? phone;
     await prefs.setString("token", token);
+    await _rememberSignInMethod(prefs, user);
     await prefs.setBool("isLoggedIn", true);
     await prefs.setString("userName", userName);
     await prefs.setString("userPhone", userPhone);
