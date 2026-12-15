@@ -39,8 +39,19 @@ class RoleSelectionScreen extends StatelessWidget {
                     children: [
                       const SizedBox(height: 4),
 
-                      // LOGO
-                      Container(
+                      // LOGO. Long-press opens admin login (admin is not
+                      // listed as a role so patients never see it).
+                      GestureDetector(
+                        key: const ValueKey('role-selection-admin-entry'),
+                        onLongPress: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const LoginScreen(role: 'Admin'),
+                            ),
+                          );
+                        },
+                        child: Container(
                         height: 72,
                         width: 72,
                         decoration: BoxDecoration(
@@ -59,6 +70,7 @@ class RoleSelectionScreen extends StatelessWidget {
                             fit: BoxFit.cover,
                           ),
                         ),
+                      ),
                       ),
 
                       const SizedBox(height: 16),
@@ -133,18 +145,6 @@ class RoleSelectionScreen extends StatelessWidget {
                         title: 'pharmacy'.tr(),
                         subtitle: 'medicineOrders'.tr(),
                         role: 'Pharmacy',
-                        spacing: cardSpacing,
-                      ),
-
-                      // ADMIN
-                      _roleCard(
-                        context,
-                        icon: Icons.admin_panel_settings,
-                        iconColor: Colors.deepPurple,
-                        iconBg: const Color(0xffF1EBFF),
-                        title: 'Admin',
-                        subtitle: 'Administrator access',
-                        role: 'Admin',
                         spacing: cardSpacing,
                       ),
 

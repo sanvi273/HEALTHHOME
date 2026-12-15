@@ -16,7 +16,7 @@ import 'edit_profile_screen.dart';
 import 'onboarding_screen.dart';
 import '../prescription_screen.dart';
 import 'doctor/doctor_prescription_template_editor.dart';
-import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
+import '../services/pdf_opener.dart';
 
 class DoctorDashboard extends StatefulWidget {
   const DoctorDashboard({super.key});
@@ -2452,6 +2452,29 @@ else
 // OPEN PATIENT REPORT INSIDE APP
 //==================================================
 
+Future<void> _openPdfReport({
+  required String appointmentId,
+  required PatientReport report,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.showSnackBar(
+    const SnackBar(content: Text("Opening report...")),
+  );
+  try {
+    final bytes = await ApiService.getDoctorAppointmentReportBytes(
+      appointmentId: appointmentId,
+      reportId: report.reportId,
+    );
+    await PdfOpener.openBytes(bytes, report.fileName);
+  } catch (error) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(error.toString().replaceFirst("Exception: ", "")),
+      ),
+    );
+  }
+}
+
 void _openPatientReport({
   required String appointmentId,
   required PatientReport report,
@@ -2466,6 +2489,13 @@ void _openPatientReport({
         ),
       ),
     );
+    return;
+  }
+
+  // PDFs open in the phone's own PDF app (in-app viewer removed to keep the
+  // app small). Images still open inside HealthHome.
+  if (report.isPdf) {
+    _openPdfReport(appointmentId: appointmentId, report: report);
     return;
   }
 
@@ -2529,7 +2559,6 @@ void _openPatientReport({
               }
 
               final bytes = snapshot.data!;
-              if (report.isPdf) return SfPdfViewer.memory(bytes);
 
               return LayoutBuilder(
                 builder: (context, constraints) => Center(
@@ -3490,7 +3519,7 @@ if (isVideo) {
                 ),
               ),
               IconButton(
-                tooltip: "Add medicine template",
+                tooltip: "Add prescription template (medicines and lab tests)",
                 onPressed: addDoctorPrescriptionTemplate,
                 icon: const Icon(Icons.add_circle_outline),
                 color: const Color(0xff14B8A6),
@@ -3686,7 +3715,6 @@ if (isVideo) {
             .where((name) => name.isNotEmpty)
             .toList()
         : <String>[];
-    if (medicines.isNotEmpty) return medicines.take(2).join(" + ");
 
     final labTests = template["labTests"] is List
         ? (template["labTests"] as List)
@@ -3695,7 +3723,15 @@ if (isVideo) {
             .where((name) => name.isNotEmpty)
             .toList()
         : <String>[];
-    if (labTests.isNotEmpty) return labTests.take(2).join(" + ");
+
+    String listOf(List<String> names) => names.length > 2
+        ? "${names.take(2).join(" + ")} +${names.length - 2}"
+        : names.join(" + ");
+    if (medicines.isNotEmpty && labTests.isNotEmpty) {
+      return "${listOf(medicines)} • Lab: ${listOf(labTests)}";
+    }
+    if (medicines.isNotEmpty) return listOf(medicines);
+    if (labTests.isNotEmpty) return "Lab: ${listOf(labTests)}";
 
     final diagnosis = template["diagnosis"]?.toString().trim() ?? "";
     if (diagnosis.isNotEmpty) return diagnosis;

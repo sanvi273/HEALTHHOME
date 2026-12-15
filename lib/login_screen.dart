@@ -84,8 +84,14 @@ class _LoginScreenState extends State<LoginScreen> {
   // number yet, the next OTP links the phone to it once (isGoogleLinking);
   // later Google sign-ins then need no SMS.
   bool isGoogleLoading = false;
-  bool isGoogleLinking = false;
+  bool isGoogleLinking = false; // legacy phone-to-Google linking (unused)
   String? googleEmail;
+
+  // Sign-in method chosen on this screen, like Instagram: one or the other.
+  //   null     -> show "Continue with Google" / "Continue with mobile number"
+  //   'phone'  -> mobile number + OTP
+  //   'google' -> Google verified; new account needs details + mobile number
+  String? authMethod;
   PhoneOtpChallenge? phoneOtpChallenge;
   int? otpResendToken;
   int otpRequestGeneration = 0;
@@ -241,7 +247,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 // ================= FULL NAME =====================
                 // =================================================
 
-                if (!isLogin)
+                if (_showGooglePhoneStep) _buildGoogleAccountBanner(),
+
+                if (!isLogin && authMethod != null)
                   buildField(
                     controller: nameController,
                     hint: "fullName".tr(),
@@ -253,7 +261,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 // ================= ADDRESS =======================
                 // =================================================
 
-                if (!isLogin) ...[
+                if (!isLogin && authMethod != null) ...[
                   const SizedBox(height: 5),
                   DropdownButtonFormField<String>(
                     initialValue: selectedAddressLabel,
@@ -386,7 +394,20 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ],
 
-                if (!_isAdmin) _buildGoogleSection(),
+                if (!_isAdmin && authMethod == null) _buildMethodChooser(),
+
+                if (_showGooglePhoneStep) ...[
+                  buildField(
+                    controller: phoneController,
+                    hint: "mobileNumber".tr(),
+                    icon: Icons.phone,
+                    keyboardType: TextInputType.phone,
+                    helperText:
+                        "Used for appointments, orders and deliveries. No OTP needed.",
+                  ),
+                ],
+
+                if (_showPhoneStep) _buildSwitchMethodLink(),
 
                 if (_showPhoneStep)
                 buildField(
@@ -440,7 +461,7 @@ class _LoginScreenState extends State<LoginScreen> {
 // ================= LOGIN BUTTON ==================
 // =================================================
 
-                if (_isAdmin || _showPhoneStep)
+                if (_isAdmin || authMethod != null)
                 SizedBox(
                   width: double.infinity,
                   height: 60,
@@ -461,6 +482,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
                             if (_isAdmin) {
                               await _handleAdminLogin();
+                            } else if (authMethod == 'google') {
+                              await _handleGoogleSignUp();
                             } else {
                               await handleSubmit();
                             }
@@ -475,7 +498,11 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           )
                         : Text(
-                            _isAdmin ? "login".tr() : _buttonLabel.tr(),
+                            _isAdmin
+                                ? "login".tr()
+                                : authMethod == 'google'
+                                    ? "Create account"
+                                    : _buttonLabel.tr(),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 20,
@@ -537,10 +564,10 @@ class _LoginScreenState extends State<LoginScreen> {
   // ====================== HANDLE SUBMIT ====================
   // =========================================================
 
-  // Login is Google only. The phone number + OTP step appears only on the
-  // sign-up page, or once on the login page to link an older phone-only
-  // account to the Google account the user just chose.
-  bool get _showPhoneStep => !_isAdmin && (!isLogin || isGoogleLinking);
+  // Login and sign-up offer both Google and mobile OTP. Google sign-in skips
+  // the SMS once the phone number is linked to the Google account.
+  bool get _showPhoneStep => !_isAdmin && authMethod == 'phone';
+  bool get _showGooglePhoneStep => !_isAdmin && authMethod == 'google';
 
   String get _buttonLabel {
     final currentPhone = _toE164Phone(phoneController.text);
@@ -580,6 +607,7 @@ class _LoginScreenState extends State<LoginScreen> {
     otpRequestGeneration++;
     setState(() {
       isLogin = value;
+      authMethod = null;
       phoneOtpChallenge = null;
       otpResendToken = null;
       otpPhoneNumber = null;
@@ -768,59 +796,28 @@ class _LoginScreenState extends State<LoginScreen> {
   // =========================================================
   // ================== GOOGLE SIGN-IN =======================
   // =========================================================
+  // Google verifies the user's Gmail. Existing accounts log in straight
+  // away (no OTP). New users fill in their details and mobile number once.
 
   Future<void> _handleGoogleSignIn() async {
     if (isLoading || isGoogleLoading) return;
     setState(() => isGoogleLoading = true);
     try {
       final result = await PhoneAuthService.signInWithGoogle();
-      if (result == null || !mounted) return; // picker closed
+      if (result == null || !mounted) return; // account picker closed
 
-      final email = result.user?.email ?? PhoneAuthService.currentUserEmail;
-      final phone = PhoneAuthService.currentUserPhone;
-
-      if (phone != null && phone.trim().isNotEmpty) {
-        // Phone already attached to this Google account: no OTP needed.
-        final idToken = await PhoneAuthService.currentIdToken();
-        if (!mounted) return;
-        final digits = phone.replaceAll(RegExp(r'\D'), '');
-        final local = digits.length > 10 ? digits.substring(digits.length - 10) : digits;
-        otpRequestGeneration++;
-        setState(() {
-          googleEmail = email;
-          isGoogleLinking = false;
-          phoneController.text = local;
-          verifiedFirebaseIdToken = idToken;
-          verifiedPhoneNumber = phone;
-          otpPhoneNumber = phone;
-          phoneOtpChallenge = null;
-          otpController.clear();
-        });
-        setState(() => isLoading = true);
-        try {
-          await _submitVerifiedPhone(phone, idToken);
-        } finally {
-          if (mounted) setState(() => isLoading = false);
-        }
-        return;
-      }
-
-      // First Google sign-in for this account: verify the mobile number once.
+      final idToken = await PhoneAuthService.currentIdToken();
+      if (!mounted) return;
       setState(() {
-        googleEmail = email;
-        isGoogleLinking = true;
+        googleEmail = result.user?.email ?? PhoneAuthService.currentUserEmail;
         phoneOtpChallenge = null;
         verifiedFirebaseIdToken = null;
         verifiedPhoneNumber = null;
         otpController.clear();
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Google account connected. Verify your mobile number once with OTP. Next time, Google sign-in will not need an OTP.',
-          ),
-        ),
-      );
+      // Log in if this Google account already has a HealthHome account;
+      // otherwise handleLogin opens the sign-up details for Google.
+      await handleLogin('', idToken, viaGoogle: true);
     } catch (error) {
       if (!mounted) return;
       final message = error is FirebaseAuthException
@@ -828,9 +825,9 @@ class _LoginScreenState extends State<LoginScreen> {
               'network-request-failed' =>
                 'Check your internet connection and try again.',
               'user-disabled' => 'This Google account has been disabled.',
-              _ => 'Google sign-in failed (${error.code}). You can use mobile OTP instead.',
+              _ => 'Google sign-in failed (${error.code}). You can use your mobile number instead.',
             }
-          : 'Google sign-in failed. You can use mobile OTP instead.';
+          : 'Google sign-in failed. You can use your mobile number instead.';
       debugPrint('GOOGLE SIGN-IN UI ERROR $error');
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
     } finally {
@@ -838,111 +835,176 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Widget _buildGoogleSection() {
+  // New Google account: details + mobile number entered once (no OTP).
+  Future<void> _handleGoogleSignUp() async {
+    final digits = phoneController.text.replaceAll(RegExp(r'\D'), '');
+    final local = digits.length == 12 && digits.startsWith('91')
+        ? digits.substring(2)
+        : digits;
+    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(local)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("validMobileNumber".tr())),
+      );
+      return;
+    }
+    setState(() => isLoading = true);
+    try {
+      final idToken = await PhoneAuthService.currentIdToken();
+      await handleSignUp(local, idToken);
+    } catch (error) {
+      if (!mounted) return;
+      // Google session expired: ask them to choose Google again.
+      setState(() => authMethod = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Your Google sign-in expired. Tap Continue with Google again.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  Widget _methodButton({
+    required String label,
+    required Widget leading,
+    required VoidCallback? onPressed,
+    bool loading = false,
+    bool filled = false,
+  }) {
+    return SizedBox(
+      height: 58,
+      child: OutlinedButton(
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          backgroundColor: filled ? const Color(0xff00C2CB) : Colors.white,
+          foregroundColor: filled ? Colors.white : Colors.black87,
+          side: BorderSide(
+            color: filled ? const Color(0xff00C2CB) : Colors.grey.shade300,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+        ),
+        child: loading
+            ? const SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              )
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  leading,
+                  const SizedBox(width: 12),
+                  Text(
+                    label,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _buildMethodChooser() {
+    final busy = isLoading || isGoogleLoading;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: 56,
-          child: OutlinedButton(
-            onPressed: isLoading || isGoogleLoading ? null : _handleGoogleSignIn,
-            style: OutlinedButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: Colors.black87,
-              side: BorderSide(color: Colors.grey.shade300),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
+        _methodButton(
+          label: isLogin ? 'Continue with Google' : 'Sign up with Google',
+          loading: isGoogleLoading,
+          onPressed: busy ? null : _handleGoogleSignIn,
+          leading: Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.grey.shade300),
             ),
-            child: isGoogleLoading
-                ? const SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
-                  )
-                : Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 26,
-                        height: 26,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.grey.shade300),
-                        ),
-                        child: const Text(
-                          'G',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xff4285F4),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        isLogin ? 'Continue with Google' : 'Sign up with Google',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
+            child: const Text(
+              'G',
+              style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xff4285F4)),
+            ),
           ),
         ),
-        if (isGoogleLinking) ...[
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: const Color(0xffE6FAFB),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Text(
-              isLogin
-                  ? '${googleEmail ?? 'This Google account'} is not linked to a HealthHome account yet. Enter the mobile number you registered with and verify it once. After this, just tap Continue with Google.'
-                  : '${googleEmail ?? 'Google account'} connected. Fill in your details and verify your mobile number once. After this, you log in with Google only.',
-              style: const TextStyle(fontSize: 14, color: Color(0xff00727A)),
-            ),
-          ),
-        ],
-        const SizedBox(height: 18),
-        if (_showPhoneStep) ...[
-          Row(
-            children: [
-              Expanded(child: Divider(color: Colors.grey.shade300)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Text(
-                  isLogin
-                      ? 'verify mobile number once'
-                      : (isGoogleLinking
-                          ? 'now verify your mobile number'
-                          : 'step 2: mobile number'),
-                  style: TextStyle(color: Colors.grey.shade600),
-                ),
-              ),
-              Expanded(child: Divider(color: Colors.grey.shade300)),
-            ],
-          ),
-          const SizedBox(height: 18),
-        ],
+        const SizedBox(height: 14),
+        _methodButton(
+          label: isLogin ? 'Continue with mobile number' : 'Sign up with mobile number',
+          filled: true,
+          onPressed: busy ? null : () => setState(() => authMethod = 'phone'),
+          leading: const Icon(Icons.phone_iphone, color: Colors.white),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          isLogin
+              ? 'Use the same method you signed up with.'
+              : 'Choose one. You will use the same method to log in next time.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+        ),
+        const SizedBox(height: 22),
       ],
     );
   }
 
-  Future<void> handleSubmit() async {
-    if (!_isAdmin && !isGoogleLinking && verifiedFirebaseIdToken == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'First tap "Continue with Google", then verify your mobile number.',
+  Widget _buildGoogleAccountBanner() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xffE6FAFB),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.verified_user, color: Color(0xff00A3AB)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Verified with Google: ${googleEmail ?? 'your Google account'}. Add your details and mobile number to finish.',
+              style: const TextStyle(fontSize: 14, color: Color(0xff00727A)),
+            ),
           ),
-        ),
-      );
-      return;
-    }
+          TextButton(
+            onPressed: isLoading ? null : _useAnotherMethod,
+            child: const Text('Change'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSwitchMethodLink() {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: TextButton.icon(
+        onPressed: isLoading ? null : _useAnotherMethod,
+        icon: const Icon(Icons.swap_horiz, size: 18),
+        label: const Text('Use Google instead'),
+      ),
+    );
+  }
+
+  Future<void> _useAnotherMethod() async {
+    otpRequestGeneration++;
+    await PhoneAuthService.signOut();
+    if (!mounted) return;
+    setState(() {
+      authMethod = null;
+      googleEmail = null;
+      phoneOtpChallenge = null;
+      otpResendToken = null;
+      otpPhoneNumber = null;
+      verifiedFirebaseIdToken = null;
+      verifiedPhoneNumber = null;
+      otpController.clear();
+    });
+  }
+
+  Future<void> handleSubmit() async {
     final phone = phoneController.text.trim();
     final e164Phone = _toE164Phone(phone);
     if (e164Phone == null) {
@@ -998,6 +1060,7 @@ class _LoginScreenState extends State<LoginScreen> {
     String firebaseIdToken, {
     bool retryAfterTerms = false,
     bool continueToSignUp = false,
+    bool viaGoogle = false,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final response = await ApiService.loginUser(
@@ -1035,8 +1098,23 @@ class _LoginScreenState extends State<LoginScreen> {
             firebaseIdToken,
             retryAfterTerms: true,
             continueToSignUp: continueToSignUp,
+            viaGoogle: viaGoogle,
           );
         }
+        return;
+      }
+
+      if (response['code'] == 'ACCOUNT_NOT_FOUND' &&
+          (viaGoogle || response['method'] == 'google')) {
+        setState(() {
+          isLogin = false;
+          authMethod = 'google';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Google account verified. Add your details and mobile number to create your account.'),
+          ),
+        );
         return;
       }
 
@@ -1839,6 +1917,9 @@ class _LoginScreenState extends State<LoginScreen> {
       pincode: pincodeController.text.trim(),
       latitude: selectedLatitude,
       longitude: selectedLongitude,
+      // Google accounts send the mobile number entered once at sign-up;
+      // phone accounts use the OTP-verified number from Firebase.
+      phone: authMethod == 'google' ? phone : null,
       termsAcceptanceToken:
           prefs.getString('termsAcceptanceToken_${widget.role.toLowerCase()}'),
     );
@@ -1869,7 +1950,10 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       if (initiation['code'] == 'ACCOUNT_ALREADY_EXISTS') {
-        setState(() => isLogin = true);
+        setState(() {
+          isLogin = true;
+          authMethod = null;
+        });
       }
       if (initiation['code'] == 'FIREBASE_ID_TOKEN_INVALID') {
         _clearPhoneVerification();

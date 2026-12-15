@@ -8,16 +8,22 @@ void main() {
     1280, 1366, 1440, 1600, 1920,
   ];
 
-  testWidgets('responsive wrapper fits the requested viewport matrix',
+  testWidgets('phones use the full width; larger screens show a centred phone-width app',
       (tester) async {
     for (final width in widths) {
       await tester.binding.setSurfaceSize(Size(width, 900));
+      late double reportedWidth;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: ResponsiveWrapper(
-              child: SizedBox.expand(
-                key: const ValueKey('responsive-content'),
+              child: Builder(
+                builder: (context) {
+                  reportedWidth = MediaQuery.sizeOf(context).width;
+                  return const SizedBox.expand(
+                    key: ValueKey('responsive-content'),
+                  );
+                },
               ),
             ),
           ),
@@ -29,12 +35,11 @@ void main() {
       final contentSize = tester.getSize(
         find.byKey(const ValueKey('responsive-content')),
       );
-      expect(contentSize.width, lessThanOrEqualTo(width));
-      if (width <= 1400) {
-        expect(contentSize.width, width);
-      } else {
-        expect(contentSize.width, 1400);
-      }
+      final expected = width < ResponsiveWrapper.phoneBreakpoint
+          ? width
+          : ResponsiveWrapper.maxAppWidth;
+      expect(contentSize.width, expected, reason: 'width: $width');
+      expect(reportedWidth, expected, reason: 'MediaQuery width: $width');
     }
 
     await tester.binding.setSurfaceSize(null);

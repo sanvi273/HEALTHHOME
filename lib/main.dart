@@ -10,6 +10,7 @@ import 'firebase_options.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'services/incoming_call_service.dart';
 import 'services/api_service.dart';
+import 'services/phone_auth_service.dart';
 
 import 'screens/onboarding_screen.dart';
 import 'screens/patient/patient_main.dart';
@@ -84,11 +85,62 @@ Future<void> main() async {
   // Start waking the server immediately, before any screen needs it.
   unawaited(ApiService.warmUpServer());
 
+  // Sessions: active users get a fresh 30-day login each time the app opens,
+  // so they are never logged out. A login that has really expired sends the
+  // user back to the start with a clear message instead of failing screens.
+  ApiService.onSessionExpired = (message) => _handleSessionExpired(
+        appNavigatorKey,
+        message,
+      );
+  unawaited(ApiService.refreshSession());
+
   WidgetsBinding.instance.addPostFrameCallback((_) {
     // Push notifications (calls, orders, prescriptions) use Firebase Cloud
     // Messaging, which is free and already part of the app.
     unawaited(IncomingCallService.initialize(appNavigatorKey));
   });
+}
+
+// ======================================================
+// SESSION EXPIRED
+// ======================================================
+
+Future<void> _handleSessionExpired(
+  GlobalKey<NavigatorState> navigatorKey,
+  String message,
+) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getBool('isLoggedIn') != true &&
+      (prefs.getString('token') ?? '').isEmpty) {
+    return; // already logged out
+  }
+  // Try to stop notifications for this device before the login is removed.
+  await IncomingCallService.unregisterCurrentDevice();
+  for (final key in const [
+    'isLoggedIn',
+    'userRole',
+    'userPhone',
+    'userName',
+    'token',
+    'patientName',
+    'patientPhone',
+  ]) {
+    await prefs.remove(key);
+  }
+  await PhoneAuthService.signOut();
+
+  final navigator = navigatorKey.currentState;
+  if (navigator == null) return;
+  navigator.pushAndRemoveUntil(
+    MaterialPageRoute(builder: (_) => const OnboardingScreen()),
+    (_) => false,
+  );
+  final context = navigatorKey.currentContext;
+  if (context != null && context.mounted) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
 }
 
 // ======================================================

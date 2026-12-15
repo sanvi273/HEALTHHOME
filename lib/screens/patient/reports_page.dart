@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:easy_localization/easy_localization.dart';
-import 'package:syncfusion_flutter_pdfviewer/pdfviewer.dart';
+import '../../services/pdf_opener.dart';
 import '../../services/api_service.dart';
 
 Future<File> _downloadLabReportFile(
@@ -86,28 +86,6 @@ Future<File> _downloadLabReportFile(
       await file.delete();
     }
     rethrow;
-  }
-}
-
-class LabPdfReportViewer extends StatelessWidget {
-  final String title;
-  final Uint8List bytes;
-
-  const LabPdfReportViewer({
-    super.key,
-    required this.title,
-    required this.bytes,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-      body: SfPdfViewer.memory(bytes),
-    );
   }
 }
 
@@ -416,19 +394,8 @@ class _ReportsPageState extends State<ReportsPage> {
         fileName,
         expectPdf: true,
       );
-      final bytes = await file.readAsBytes();
-      if (!mounted) return;
-      await Navigator.push<void>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => LabPdfReportViewer(
-            title: report["reportName"]?.toString().trim().isNotEmpty == true
-                ? report["reportName"].toString().trim()
-                : fileName,
-            bytes: bytes,
-          ),
-        ),
-      );
+      // Opens in the phone's PDF app (in-app viewer removed to keep the app small).
+      await PdfOpener.openFile(file);
     } catch (e) {
       if (!mounted) return;
 
@@ -1087,19 +1054,8 @@ class _ReportViewerPageState
         fileName,
         expectPdf: true,
       );
-      final bytes = await file.readAsBytes();
-      if (!mounted) return;
-      await Navigator.push<void>(
-        context,
-        MaterialPageRoute(
-          builder: (_) => LabPdfReportViewer(
-            title: report["reportName"]?.toString().trim().isNotEmpty == true
-                ? report["reportName"].toString().trim()
-                : fileName,
-            bytes: bytes,
-          ),
-        ),
-      );
+      // Opens in the phone's PDF app (in-app viewer removed to keep the app small).
+      await PdfOpener.openFile(file);
     } catch (e) {
       if (!mounted) return;
 

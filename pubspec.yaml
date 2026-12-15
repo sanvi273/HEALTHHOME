@@ -59,7 +59,6 @@ dependencies:
   share_plus: ^10.0.2
   path_provider: ^2.1.4
   open_filex: ^4.7.0
-  syncfusion_flutter_pdfviewer: ^30.2.7
 
   # Notifications
   flutter_local_notifications: ^17.2.3

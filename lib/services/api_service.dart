@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -52,11 +53,71 @@ class ApiService {
         .whenComplete(() => _warmUp = null);
   }
 
+  // ------------------------------------------------------------
+  // SESSION EXPIRY
+  // ------------------------------------------------------------
+  // main.dart sets this. It is called once when the server says the saved
+  // login is no longer valid (expired after 30 days unused, or suspended),
+  // so the app goes back to the login screen instead of showing errors.
+  static Future<void> Function(String message)? onSessionExpired;
+  static bool _handlingSessionExpiry = false;
+
+  static Future<http.Response> _checked(
+    Future<http.Response> request,
+    Map<String, String>? headers,
+  ) async {
+    final response = await request;
+    final sentLogin = (headers?['Authorization'] ?? '').trim().isNotEmpty;
+    if (response.statusCode == 401 && sentLogin) {
+      String code = '';
+      try {
+        final data = jsonDecode(utf8.decode(response.bodyBytes));
+        if (data is Map) code = data['code']?.toString() ?? '';
+      } catch (_) {}
+      if (code == 'SESSION_EXPIRED') {
+        unawaited(_expireSession());
+      }
+    }
+    return response;
+  }
+
+  static Future<void> _expireSession() async {
+    final handler = onSessionExpired;
+    if (handler == null || _handlingSessionExpiry) return;
+    _handlingSessionExpiry = true;
+    try {
+      await handler('Your session expired. Please log in again.');
+    } finally {
+      _handlingSessionExpiry = false;
+    }
+  }
+
+  /// Swaps the saved login for a fresh 30-day one. Called when the app
+  /// opens or comes back to the foreground, so active users stay logged in.
+  /// Never throws.
+  static Future<void> refreshSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token')?.trim() ?? '';
+      if (token.isEmpty || prefs.getBool('isLoggedIn') != true) return;
+      final response = await _post(
+        Uri.parse('$baseUrl/api/auth/refresh'),
+        headers: await _getAuthHeaders(),
+      );
+      if (response.statusCode != 200) return;
+      final data = jsonDecode(response.body);
+      final fresh = data is Map ? data['token']?.toString().trim() ?? '' : '';
+      if (fresh.isNotEmpty) await prefs.setString('token', fresh);
+    } catch (_) {
+      // Offline or server asleep: keep the current login and try next time.
+    }
+  }
+
   static Future<http.Response> _get(
     Uri url, {
     Map<String, String>? headers,
   }) =>
-      _apiClient.get(url, headers: headers).timeout(_requestTimeout);
+      _checked(_apiClient.get(url, headers: headers).timeout(_requestTimeout), headers);
 
   static Future<http.Response> _post(
     Uri url, {
@@ -64,12 +125,15 @@ class ApiService {
     Object? body,
     Encoding? encoding,
   }) =>
-      _apiClient.post(
-        url,
-        headers: headers,
-        body: body,
-        encoding: encoding,
-      ).timeout(_requestTimeout);
+      _checked(
+        _apiClient.post(
+          url,
+          headers: headers,
+          body: body,
+          encoding: encoding,
+        ).timeout(_requestTimeout),
+        headers,
+      );
 
   static Future<http.Response> _put(
     Uri url, {
@@ -77,12 +141,15 @@ class ApiService {
     Object? body,
     Encoding? encoding,
   }) =>
-      _apiClient.put(
-        url,
-        headers: headers,
-        body: body,
-        encoding: encoding,
-      ).timeout(_requestTimeout);
+      _checked(
+        _apiClient.put(
+          url,
+          headers: headers,
+          body: body,
+          encoding: encoding,
+        ).timeout(_requestTimeout),
+        headers,
+      );
 
   static Future<http.Response> _delete(
     Uri url, {
@@ -90,12 +157,15 @@ class ApiService {
     Object? body,
     Encoding? encoding,
   }) =>
-      _apiClient.delete(
-        url,
-        headers: headers,
-        body: body,
-        encoding: encoding,
-      ).timeout(_requestTimeout);
+      _checked(
+        _apiClient.delete(
+          url,
+          headers: headers,
+          body: body,
+          encoding: encoding,
+        ).timeout(_requestTimeout),
+        headers,
+      );
 
   static const Duration _termsCacheTtl = Duration(minutes: 5);
   static const Duration _doctorsCacheTtl = Duration(seconds: 30);
@@ -356,6 +426,7 @@ class ApiService {
     required String pincode,
     double? latitude,
     double? longitude,
+    String? phone,
     String? termsAcceptanceToken,
   }) async {
     try {
@@ -376,6 +447,7 @@ class ApiService {
           "pincode": pincode,
           "latitude": latitude,
           "longitude": longitude,
+          if (phone != null && phone.trim().isNotEmpty) "phone": phone.trim(),
           if (termsAcceptanceToken != null)
             "termsAcceptanceToken": termsAcceptanceToken,
         }),

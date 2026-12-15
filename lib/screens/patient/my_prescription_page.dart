@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
@@ -9,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../services/api_service.dart';
+import '../../services/web_file_actions.dart';
 import 'lab_cart_page.dart';
 import 'lab_orders_page.dart';
 import 'my_cart_page.dart';
@@ -962,6 +965,41 @@ class _MyPrescriptionPageState
   }
 
   // ============================================================
+  // PDF IN THE BROWSER (desktop / web)
+  // ============================================================
+  // Browsers cannot save to the phone's storage or open the phone's PDF app,
+  // so on web the PDF is fetched into memory and opened or downloaded there.
+
+  Future<Uint8List?> _fetchPrescriptionPdfBytes(
+    Map<String, dynamic> prescription,
+  ) async {
+    final id = prescriptionId(prescription);
+    if (id.isEmpty) {
+      showMessage("prescriptionIdNotFound".tr(), Colors.red);
+      return null;
+    }
+    try {
+      final response = await Dio().get<List<int>>(
+        "${ApiService.baseUrl}/api/prescriptions/pdf/$id",
+        options: Options(
+          headers: await ApiService.authHeaders(),
+          responseType: ResponseType.bytes,
+        ),
+      );
+      final data = response.data;
+      if (data == null || data.isEmpty) throw Exception("Empty PDF");
+      return Uint8List.fromList(data);
+    } catch (e) {
+      debugPrint("PDF download error (web): $e");
+      showMessage("unableToDownloadPrescriptionPdf".tr(), Colors.red);
+      return null;
+    }
+  }
+
+  String _prescriptionFileName(Map<String, dynamic> prescription) =>
+      "Prescription-${prescriptionId(prescription)}.pdf";
+
+  // ============================================================
   // VIEW PDF
   // ============================================================
 
@@ -971,6 +1009,15 @@ class _MyPrescriptionPageState
     showLoadingDialog(
       "openingPrescription".tr(),
     );
+
+    if (kIsWeb) {
+      final bytes = await _fetchPrescriptionPdfBytes(prescription);
+      if (!mounted) return;
+      Navigator.pop(context);
+      if (bytes == null) return;
+      WebFileActions.openPdf(bytes, _prescriptionFileName(prescription));
+      return;
+    }
 
     final file =
         await downloadPrescriptionPdf(
@@ -998,6 +1045,32 @@ class _MyPrescriptionPageState
     showLoadingDialog(
       "preparingPrescription".tr(),
     );
+
+    if (kIsWeb) {
+      final bytes = await _fetchPrescriptionPdfBytes(prescription);
+      if (!mounted) return;
+      Navigator.pop(context);
+      if (bytes == null) return;
+      final fileName = _prescriptionFileName(prescription);
+      try {
+        // Uses the browser's share sheet where it supports sharing files
+        // (Chrome/Edge on Windows, Safari on Mac).
+        await Share.shareXFiles(
+          [XFile.fromData(bytes, mimeType: 'application/pdf', name: fileName)],
+          text: "healthHomePrescription".tr(),
+        );
+      } catch (_) {
+        // Browser cannot share files: save it so it can be attached anywhere.
+        WebFileActions.download(bytes, fileName);
+        if (mounted) {
+          showMessage(
+            "Prescription PDF downloaded. Attach it from your Downloads folder to share.",
+            Colors.green,
+          );
+        }
+      }
+      return;
+    }
 
     final file =
         await downloadPrescriptionPdf(

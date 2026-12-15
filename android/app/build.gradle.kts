@@ -78,13 +78,14 @@ android {
     // ======================================================
     packaging {
         jniLibs {
-            // Store native libraries compressed: the APK is much smaller to
-            // download and share.
+            // Compress native libraries inside the APK so the APK file is
+            // about 30 MB. (Android unpacks them on install, so the installed
+            // size shown in phone settings is larger than the APK file.)
             useLegacyPackaging = true
 
             // Agora add-ons HealthHome never uses (beauty filters, virtual
             // background, lip sync, spatial audio, screen sharing, etc.).
-            // Video calls, AI noise suppression and AI echo cancellation stay.
+            // Video calls keep working with Agora's standard audio processing.
             excludes += listOf(
                 "**/libagora_lip_sync_extension.so",
                 "**/libagora_clear_vision_extension.so",
@@ -96,7 +97,11 @@ android {
                 "**/libagora_video_quality_analyzer_extension.so",
                 "**/libagora_video_av1_encoder_extension.so",
                 "**/libagora_face_detection_extension.so",
-                "**/libagora_screen_capture_extension.so"
+                "**/libagora_screen_capture_extension.so",
+                // Removed to save about 5.5 MB (call audio still works, with
+                // standard instead of AI noise and echo cancellation).
+                "**/libagora_ai_noise_suppression_extension.so",
+                "**/libagora_ai_echo_cancellation_extension.so"
             )
         }
     }

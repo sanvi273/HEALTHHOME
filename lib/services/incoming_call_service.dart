@@ -357,6 +357,7 @@ class _IncomingCallLifecycleObserver extends WidgetsBindingObserver {
     IncomingCallService._setForeground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed) {
       unawaited(ApiService.warmUpServer());
+      unawaited(ApiService.refreshSession());
       unawaited(IncomingCallService.registerCurrentDevice());
     }
   }
