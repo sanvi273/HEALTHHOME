@@ -54,17 +54,31 @@ class _ProfessionalVerificationScreenState
   bool _isCheckingStatus = false;
   bool _hasUnsavedApplicationChanges = false;
   Timer? _statusRefreshTimer;
+  // Shown instead of an endless spinner when the first load fails.
+  String? _loadError;
+  // Approved: the page shows "Opening your dashboard" and navigates once.
+  bool _openingDashboard = false;
+  bool _hasLoadedOnce = false;
+  // The server can take up to a minute to wake up; say so after a moment.
+  bool _showSlowHint = false;
+  Timer? _slowHintTimer;
 
   @override
   void initState() {
     super.initState();
     _licenseTypeController.text = _defaultDocumentType;
     loadVerification();
+    // While the application waits for review, check every 30 seconds so
+    // the user moves on as soon as the admin approves.
     _statusRefreshTimer = Timer.periodic(
-      const Duration(seconds: 20),
+      const Duration(seconds: 30),
       (_) {
-        if (mounted && !_isSubmitting && !_isUploading) {
-          loadVerification();
+        if (mounted &&
+            _hasLoadedOnce &&
+            !_openingDashboard &&
+            !_isSubmitting &&
+            !_isUploading) {
+          loadVerification(quiet: true);
         }
       },
     );
@@ -127,167 +141,168 @@ class _ProfessionalVerificationScreenState
   // LOAD VERIFICATION DETAILS
   // =========================================================
 
-  Future<void> loadVerification() async {
-    if (_isCheckingStatus) return;
+  Future<void> loadVerification({bool quiet = false}) async {
+    if (_isCheckingStatus || _openingDashboard) return;
     _isCheckingStatus = true;
+    if (!quiet && mounted) {
+      setState(() {
+        _loadError = null;
+        if (!_hasLoadedOnce) isLoading = true;
+        _showSlowHint = false;
+      });
+      _slowHintTimer?.cancel();
+      _slowHintTimer = Timer(const Duration(seconds: 6), () {
+        if (mounted && isLoading) setState(() => _showSlowHint = true);
+      });
+    }
+
     try {
       final prefs = await SharedPreferences.getInstance();
-
       final token = prefs.getString("token") ?? "";
-
       if (token.isEmpty) {
-        throw Exception(
-          "Login session expired. Please login again.",
-        );
+        throw Exception("Your login has ended. Please log in again.");
       }
 
-      debugPrint(
-        "======================================",
+      final response = await ApiService.getMyVerification(token: token)
+          .timeout(
+        const Duration(seconds: 75),
+        onTimeout: () => {
+          "success": false,
+          "message":
+              "The server is taking too long to respond. Check your internet and try again.",
+        },
       );
+      if (!mounted) return;
 
-      debugPrint(
-        "LOADING PROFESSIONAL VERIFICATION",
-      );
-
-      debugPrint(
-        "ROLE = ${widget.role}",
-      );
-
-      debugPrint(
-        "======================================",
-      );
-
-      final response =
-          await ApiService.getMyVerification(
-        token: token,
-      );
-
-      debugPrint(
-        "VERIFICATION RESPONSE = $response",
-      );
-
-      if (response["success"] == true &&
-          response["verification"] != null) {
-        final verification =
-            Map<String, dynamic>.from(
-          response["verification"],
-        );
-
-        if (!mounted) return;
-
+      final verification = response["verification"];
+      if (response["success"] == true && verification is Map) {
+        final data = Map<String, dynamic>.from(verification);
         setState(() {
-          status =
-              verification["status"]
-                      ?.toString()
-                      .toUpperCase() ??
-                  "PENDING";
-
+          status = data["status"]?.toString().toUpperCase() ?? "PENDING";
           if (!_hasUnsavedApplicationChanges) {
-            licenseNumber =
-                verification["licenseNumber"]
-                        ?.toString() ??
-                    "";
+            licenseNumber = data["licenseNumber"]?.toString() ?? "";
             _licenseNumberController.text = licenseNumber;
-
-            organizationName =
-                verification["organizationName"]
-                        ?.toString() ??
-                    "";
+            organizationName = data["organizationName"]?.toString() ?? "";
             _organizationController.text = organizationName;
             _registrationNumberController.text =
-                verification["registrationNumber"]?.toString() ?? "";
+                data["registrationNumber"]?.toString() ?? "";
             if (_licenseTypeController.text.trim().isEmpty) {
               _licenseTypeController.text = _defaultDocumentType;
             }
+            address = data["address"]?.toString() ?? "";
+            documents = data["documents"] is List ? data["documents"] : [];
           }
-
-          address =
-              verification["address"]
-                      ?.toString() ??
-                  "";
-
-          rejectionReason =
-              verification["rejectionReason"]
-                      ?.toString() ??
-                  "";
-
-          documents =
-              verification["documents"] is List
-                  ? verification["documents"]
-                  : [];
-
+          rejectionReason = data["rejectionReason"]?.toString() ?? "";
+          _hasLoadedOnce = true;
+          _loadError = null;
           isLoading = false;
+          if (status == "APPROVED") _openingDashboard = true;
         });
-
         if (status == "APPROVED") {
+          _statusRefreshTimer?.cancel();
           await _continueAfterApproval();
         }
-      } else {
-        throw Exception(
-          response["message"]?.toString() ??
-              "Unable to load verification details",
-        );
+        return;
       }
-    } catch (e) {
-      debugPrint(
-        "VERIFICATION SCREEN ERROR = $e",
+
+      // No application yet: show the empty form, not an error.
+      final message = response["message"]?.toString() ?? "";
+      if (message.toLowerCase().contains("no verification application")) {
+        setState(() {
+          status = "PENDING";
+          _hasLoadedOnce = true;
+          _loadError = null;
+          isLoading = false;
+        });
+        return;
+      }
+      throw Exception(
+        message.isNotEmpty ? message : "Unable to load verification details.",
       );
-
+    } catch (e) {
+      debugPrint("VERIFICATION SCREEN ERROR = $e");
       if (!mounted) return;
-
+      final message = _friendlyError(e);
       setState(() {
         isLoading = false;
+        // Before anything has loaded, show a clear retry screen. Later
+        // background checks fail silently and keep the page usable.
+        if (!_hasLoadedOnce) _loadError = message;
       });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            e.toString(),
-          ),
-        ),
-      );
+      if (_hasLoadedOnce && !quiet) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+      }
     } finally {
       _isCheckingStatus = false;
+      _slowHintTimer?.cancel();
     }
   }
 
+  String _friendlyError(Object error) {
+    final text = error.toString().replaceFirst("Exception: ", "").trim();
+    if (text.contains("SocketException") ||
+        text.contains("ClientException") ||
+        text.contains("TimeoutException") ||
+        text.contains("Failed host lookup")) {
+      return "Could not reach HealthHome. Check your internet and try again.";
+    }
+    return text.isEmpty ? "Something went wrong. Please try again." : text;
+  }
+
+  // Approved: open the dashboard if the profile is set up, otherwise the
+  // profile setup page. A network error shows a retry instead of guessing.
   Future<void> _continueAfterApproval() async {
     final prefs = await SharedPreferences.getInstance();
     final phone = prefs.getString("userPhone") ?? "";
     final role = widget.role.toLowerCase();
-    Widget destination;
 
-    if (role == "doctor") {
-      final profile = await ApiService.getDoctorProfile(phone);
-      destination = profile["success"] == true && profile["doctor"] != null
-          ? const DoctorDashboard()
-          : const DoctorProfileSetup();
-    } else if (role == "laboratory" || role == "lab") {
-      final profile = await ApiService.getLabProfile(phone);
-      destination = profile["success"] == true && profile["lab"] != null
-          ? const LaboratoryDashboard()
-          : const LabProfileSetup();
-    } else if (role == "pharmacy") {
-      final profile = await ApiService.getPharmacyProfile(phone);
-      destination = profile["success"] == true && profile["pharmacy"] != null
-          ? const PharmacyDashboard()
-          : const PharmacyProfileSetup();
-    } else {
-      return;
-    }
+    try {
+      Widget destination;
+      if (role == "doctor") {
+        final profile = await ApiService.getDoctorProfile(phone)
+            .timeout(const Duration(seconds: 75));
+        destination = profile["success"] == true && profile["doctor"] != null
+            ? const DoctorDashboard()
+            : const DoctorProfileSetup();
+      } else if (role == "laboratory" || role == "lab") {
+        final profile = await ApiService.getLabProfile(phone)
+            .timeout(const Duration(seconds: 75));
+        destination = profile["success"] == true && profile["lab"] != null
+            ? const LaboratoryDashboard()
+            : const LabProfileSetup();
+      } else if (role == "pharmacy") {
+        final profile = await ApiService.getPharmacyProfile(phone)
+            .timeout(const Duration(seconds: 75));
+        destination =
+            profile["success"] == true && profile["pharmacy"] != null
+                ? const PharmacyDashboard()
+                : const PharmacyProfileSetup();
+      } else {
+        return;
+      }
 
-    if (destination is DoctorDashboard ||
-        destination is LaboratoryDashboard ||
-        destination is PharmacyDashboard) {
-      // Next app open goes straight to the dashboard.
-      await prefs.setBool(professionalReadyKey(role, phone), true);
+      if (destination is DoctorDashboard ||
+          destination is LaboratoryDashboard ||
+          destination is PharmacyDashboard) {
+        // Next app open goes straight to the dashboard.
+        await prefs.setBool(professionalReadyKey(role, phone), true);
+      }
+      if (!mounted) return;
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => destination),
+        (route) => false,
+      );
+    } catch (e) {
+      debugPrint("OPEN DASHBOARD ERROR = $e");
+      if (!mounted) return;
+      setState(() {
+        _openingDashboard = false;
+        _loadError = _friendlyError(e);
+      });
     }
-    if (!mounted) return;
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(builder: (_) => destination),
-      (route) => false,
-    );
   }
 
   Future<void> _submitDocuments() async {
@@ -418,6 +433,7 @@ class _ProfessionalVerificationScreenState
   @override
   void dispose() {
     _statusRefreshTimer?.cancel();
+    _slowHintTimer?.cancel();
     _licenseNumberController.dispose();
     _licenseTypeController.dispose();
     _organizationController.dispose();
@@ -531,6 +547,67 @@ class _ProfessionalVerificationScreenState
   // BUILD
   // =========================================================
 
+  Widget _buildLoadingView() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(color: Color(0xff00C2CB)),
+            const SizedBox(height: 20),
+            Text(
+              _openingDashboard
+                  ? "Your account is approved. Opening your dashboard..."
+                  : "Checking your verification status...",
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 16, color: Color(0xff374151)),
+            ),
+            if (_showSlowHint && !_openingDashboard) ...[
+              const SizedBox(height: 10),
+              const Text(
+                "This can take up to a minute the first time. Please keep the app open.",
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: Colors.grey),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorView() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off, size: 56, color: Colors.grey),
+            const SizedBox(height: 16),
+            Text(
+              _loadError ?? "Something went wrong.",
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 16, color: Color(0xff374151)),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: () => loadVerification(),
+              icon: const Icon(Icons.refresh),
+              label: const Text("Try again"),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xff00C2CB),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -562,14 +639,10 @@ class _ProfessionalVerificationScreenState
         ),
       ),
 
-      body: isLoading
-          ? const Center(
-              child:
-                  CircularProgressIndicator(
-                color:
-                    Color(0xff00C2CB),
-              ),
-            )
+      body: isLoading || _openingDashboard
+          ? _buildLoadingView()
+          : _loadError != null
+              ? _buildErrorView()
           : RefreshIndicator(
               onRefresh:
                   loadVerification,
