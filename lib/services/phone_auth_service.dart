@@ -20,6 +20,13 @@ class PhoneOtpChallenge {
 class PhoneAuthService {
   static final FirebaseAuth _auth = FirebaseAuth.instance;
 
+  // Checking a code normally takes a second or two. Never wait forever.
+  static const Duration _verifyTimeout = Duration(seconds: 30);
+  static Never _timedOut() => throw FirebaseAuthException(
+        code: 'network-request-failed',
+        message: 'Checking the code timed out.',
+      );
+
   // Log only Firebase error codes/messages. Never log ID tokens, verification
   // IDs, or phone numbers here.
   static void _logError(String phase, Object error) {
@@ -61,6 +68,11 @@ class PhoneAuthService {
       forceResendingToken: forceResendingToken,
       verificationCompleted: (credential) {
         onAutoVerified?.call(credential);
+        // Android can verify the number instantly without sending an SMS;
+        // finish the request too, so the screen doesn't wait 60 seconds.
+        if (!result.isCompleted) {
+          result.complete(const PhoneOtpChallenge());
+        }
       },
       verificationFailed: (error) {
         _logError('REQUEST/NATIVE', error);
@@ -97,7 +109,9 @@ class PhoneAuthService {
   ) async {
     try {
       if (challenge.webConfirmation != null) {
-        final result = await challenge.webConfirmation!.confirm(smsCode);
+        final result = await challenge.webConfirmation!
+            .confirm(smsCode)
+            .timeout(_verifyTimeout, onTimeout: _timedOut);
         debugPrint('PHONE AUTH VERIFY/WEB SUCCEEDED');
         return result.user!;
       }
@@ -114,7 +128,9 @@ class PhoneAuthService {
         verificationId: verificationId,
         smsCode: smsCode,
       );
-      final result = await _auth.signInWithCredential(credential);
+      final result = await _auth
+          .signInWithCredential(credential)
+          .timeout(_verifyTimeout, onTimeout: _timedOut);
       debugPrint('PHONE AUTH VERIFY/NATIVE SUCCEEDED');
       return result.user!;
     } catch (error) {
@@ -127,7 +143,9 @@ class PhoneAuthService {
     PhoneAuthCredential credential,
   ) async {
     try {
-      final result = await _auth.signInWithCredential(credential);
+      final result = await _auth
+          .signInWithCredential(credential)
+          .timeout(_verifyTimeout, onTimeout: _timedOut);
       debugPrint('PHONE AUTH VERIFY/AUTO SUCCEEDED');
       return result.user!;
     } catch (error) {
@@ -144,7 +162,10 @@ class PhoneAuthService {
         message: 'Verify your phone number before continuing.',
       );
     }
-    final token = await user.getIdToken(true);
+    final token = await user.getIdToken(true).timeout(
+          _verifyTimeout,
+          onTimeout: () => _timedOut(),
+        );
     if (token == null || token.isEmpty) {
       throw FirebaseAuthException(
         code: 'phone-auth-token-missing',

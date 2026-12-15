@@ -81,6 +81,27 @@ class _LoginScreenState extends State<LoginScreen> {
   bool isCompletingPhoneVerification = false;
 
   // Users log in and sign up with their mobile number and an SMS code.
+
+  // What the app is doing right now, shown under the button so the user
+  // never faces a silent spinner. Each step is also written to the log.
+  String? authStep;
+  bool authStepSlow = false;
+  Timer? _authStepTimer;
+
+  void _setAuthStep(String? step) {
+    _authStepTimer?.cancel();
+    if (step != null) {
+      debugPrint('LOGIN STEP: $step');
+      _authStepTimer = Timer(const Duration(seconds: 10), () {
+        if (mounted && authStep == step) setState(() => authStepSlow = true);
+      });
+    }
+    if (!mounted) return;
+    setState(() {
+      authStep = step;
+      authStepSlow = false;
+    });
+  }
   PhoneOtpChallenge? phoneOtpChallenge;
   int? otpResendToken;
   int otpRequestGeneration = 0;
@@ -97,6 +118,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _authStepTimer?.cancel();
     phoneController.dispose();
 
     otpController.dispose();
@@ -486,6 +508,32 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
 
+                if (isLoading && authStep != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 14),
+                    child: Column(
+                      children: [
+                        Text(
+                          authStep!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Color(0xff374151),
+                            fontSize: 15,
+                          ),
+                        ),
+                        if (authStepSlow)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 6),
+                            child: Text(
+                              "This is taking longer than usual. Please keep the app open.",
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.grey, fontSize: 13),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+
                 const SizedBox(height: 35),
 
                 const SizedBox(height: 30),
@@ -686,8 +734,17 @@ class _LoginScreenState extends State<LoginScreen> {
     String e164Phone,
     int generation,
   ) async {
-    if (!mounted || generation != otpRequestGeneration) return;
-    final idToken = await user.getIdToken(true);
+    if (!mounted || generation != otpRequestGeneration) {
+      debugPrint('LOGIN STEP: verification superseded by a newer request');
+      return;
+    }
+    final idToken = await user.getIdToken(true).timeout(
+          const Duration(seconds: 25),
+          onTimeout: () => throw FirebaseAuthException(
+            code: 'network-request-failed',
+            message: 'Getting the sign-in token timed out.',
+          ),
+        );
     if (!mounted) return;
     if (idToken == null || idToken.isEmpty) {
       throw FirebaseAuthException(
@@ -758,6 +815,17 @@ class _LoginScreenState extends State<LoginScreen> {
       };
     } else {
       debugPrint('PHONE AUTH UI ERROR error=$error');
+      final text = error.toString();
+      if (error is TimeoutException ||
+          text.contains('SocketException') ||
+          text.contains('ClientException') ||
+          text.contains('Failed host lookup')) {
+        message = 'Could not reach HealthHome. Check your internet and try again.';
+      } else if (text.contains('FormatException')) {
+        message = 'The server sent an unexpected reply. Please try again in a minute.';
+      } else {
+        message = text.replaceFirst('Exception: ', '');
+      }
     }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
@@ -778,6 +846,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (verifiedFirebaseIdToken != null && verifiedPhoneNumber == e164Phone) {
         await _submitVerifiedPhone(e164Phone, verifiedFirebaseIdToken!);
       } else if (phoneOtpChallenge == null || otpPhoneNumber != e164Phone) {
+        _setAuthStep("Sending the code to $e164Phone...");
         await _requestOtp(e164Phone);
       } else {
         final code = otpController.text.trim();
@@ -789,6 +858,7 @@ class _LoginScreenState extends State<LoginScreen> {
         }
         final generation = otpRequestGeneration;
         isCompletingPhoneVerification = true;
+        _setAuthStep("Verifying the code...");
         try {
           final verifiedUser = await PhoneAuthService.confirmCode(
             phoneOtpChallenge!,
@@ -803,6 +873,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _showAuthError(error);
     } finally {
       if (mounted && !isCompletingPhoneVerification) {
+        _setAuthStep(null);
         setState(() => isLoading = false);
       }
     }
@@ -818,6 +889,7 @@ class _LoginScreenState extends State<LoginScreen> {
     bool retryAfterTerms = false,
     bool continueToSignUp = false,
   }) async {
+    _setAuthStep("Signing you in...");
     final prefs = await SharedPreferences.getInstance();
     final response = await ApiService.loginUser(
       idToken: retryAfterTerms
@@ -947,6 +1019,7 @@ class _LoginScreenState extends State<LoginScreen> {
   // Shared by phone-OTP login and admin password login once the server has
   // accepted the sign-in and returned a token and user.
   Future<void> _finishSuccessfulLogin(Map<String, dynamic> response) async {
+    _setAuthStep("Opening your account...");
     final prefs = await SharedPreferences.getInstance();
 
     // ================= GET USER DATA =================
@@ -997,7 +1070,9 @@ class _LoginScreenState extends State<LoginScreen> {
     await prefs.setString("userName", userName);
     await prefs.setString("userPhone", userPhone);
     await prefs.setString("userRole", userRole);
-    await IncomingCallService.registerCurrentDevice();
+    // Set up notifications in the background; never hold the user on the
+    // login screen for it.
+    unawaited(IncomingCallService.registerCurrentDevice());
 
     debugPrint(
       "LOGIN TOKEN SAVED BEFORE VERIFICATION CHECK",
@@ -1643,6 +1718,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    _setAuthStep("Creating your account...");
     final prefs = await SharedPreferences.getInstance();
     final initiation = await ApiService.registerUser(
       idToken: retryAfterTerms
@@ -1743,7 +1819,9 @@ class _LoginScreenState extends State<LoginScreen> {
       await prefs.setString("patientName", userName);
       await prefs.setString("patientPhone", userPhone);
     }
-    await IncomingCallService.registerCurrentDevice();
+    // Set up notifications in the background; never hold the user on the
+    // login screen for it.
+    unawaited(IncomingCallService.registerCurrentDevice());
 
     if (!mounted) return;
     if (isProfessional) {

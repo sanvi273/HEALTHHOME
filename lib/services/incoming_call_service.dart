@@ -265,10 +265,16 @@ class IncomingCallService {
     });
   }
 
+  // Firebase can take very long (or never answer) when asked for a push
+  // token on a weak network, so every caller gets a time limit.
+  static Future<String?> _pushToken() => FirebaseMessaging.instance
+      .getToken()
+      .timeout(const Duration(seconds: 15), onTimeout: () => null);
+
   static Future<void> registerCurrentDevice() async {
     if (kIsWeb) return;
     try {
-      final token = await FirebaseMessaging.instance.getToken();
+      final token = await _pushToken();
       if (token != null && token.isNotEmpty) {
         await registerToken(token);
       } else {
@@ -312,13 +318,17 @@ class IncomingCallService {
     if (foreground) unawaited(checkActivePatientCalls());
   }
 
+  // Used on logout: never keep the user waiting more than a few seconds.
   static Future<void> unregisterCurrentDevice() async {
     if (kIsWeb) return;
     _deviceRegistrationRetry?.cancel();
     _deviceRegistrationRetry = null;
     try {
-      final token = await FirebaseMessaging.instance.getToken();
-      if (token != null) await ApiService.removeCallDevice(token: token);
+      await () async {
+        final token = await _pushToken();
+        if (token != null) await ApiService.removeCallDevice(token: token);
+      }()
+          .timeout(const Duration(seconds: 6));
     } catch (error) {
       debugPrint('Call push unregistration failed: $error');
     }

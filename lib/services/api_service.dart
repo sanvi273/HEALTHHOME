@@ -706,29 +706,6 @@ class ApiService {
     }
   }
 
-  static Future<Map<String, dynamic>> getVerificationStatus({
-    required String token,
-  }) async {
-    try {
-      final response = await _get(
-        Uri.parse("$baseUrl/api/verification/my"),
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": "Bearer $token",
-        },
-      );
-
-      return Map<String, dynamic>.from(
-        jsonDecode(response.body),
-      );
-    } catch (e) {
-      return {
-        "success": false,
-        "message": e.toString(),
-      };
-    }
-  }
-
   // ============================================================
   // ADMIN - BUSINESS ANALYTICS
   // ============================================================
@@ -1371,20 +1348,6 @@ class ApiService {
     }).toList();
   }
 
-  static Future<List<dynamic>> findMedicinesByName(
-    String medicineName,
-  ) async {
-    return findMedicinesInCatalog(await getMedicines(), medicineName);
-  }
-
-  static Future<Map<String, dynamic>> getInventoryStats() async {
-    final response = await _get(
-      Uri.parse("$baseUrl/api/medicines/stats"),
-    );
-
-    return jsonDecode(response.body);
-  }
-
   static Future<Map<String, dynamic>> updateMedicine({
     required String id,
     required String medicineName,
@@ -1702,31 +1665,6 @@ class ApiService {
     return Uint8List.fromList(response.bodyBytes);
   }
 
-  static Future<Map<String, dynamic>> getAppointmentById(
-    String id,
-  ) async {
-    try {
-      final response = await _get(
-        Uri.parse("$baseUrl/api/appointments/$id"),
-        headers: await _getAuthHeaders(),
-      );
-
-      final data = jsonDecode(response.body);
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        return Map<String, dynamic>.from(
-          data["appointment"] ?? {},
-        );
-      }
-
-      throw Exception(
-        data["message"] ?? "Failed to get appointment",
-      );
-    } catch (e) {
-      rethrow;
-    }
-  }
-
   static Future<Map<String, dynamic>> updateAppointmentStatus({
     required String id,
     required String status,
@@ -1738,25 +1676,6 @@ class ApiService {
       headers: await _getAuthHeaders(),
       body: jsonEncode({
         "status": status,
-      }),
-    );
-
-    return Map<String, dynamic>.from(
-      jsonDecode(response.body),
-    );
-  }
-
-  static Future<Map<String, dynamic>> updateAppointmentPaymentStatus({
-    required String id,
-    required String paymentStatus,
-  }) async {
-    final response = await _put(
-      Uri.parse(
-        "$baseUrl/api/appointments/payment/$id",
-      ),
-      headers: await _getAuthHeaders(),
-      body: jsonEncode({
-        "paymentStatus": paymentStatus,
       }),
     );
 
@@ -2424,36 +2343,6 @@ class ApiService {
   // REMOVE DELIVERY PARTNER
   // ============================================================
 
-  static Future<Map<String, dynamic>> removeDeliveryAgent({
-    required String orderId,
-  }) async {
-    try {
-      final response = await _put(
-        Uri.parse(
-          "$baseUrl/api/orders/delivery-agent/"
-          "remove/$orderId",
-        ),
-        headers: await _getAuthHeaders(),
-      );
-
-      final data = jsonDecode(response.body);
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        return Map<String, dynamic>.from(data);
-      }
-
-      return {
-        "success": false,
-        "message": data["message"] ?? "Failed to remove delivery partner.",
-      };
-    } catch (e) {
-      return {
-        "success": false,
-        "message": e.toString(),
-      };
-    }
-  }
-
   // ============================================================
   // CART
   // ============================================================
@@ -2744,16 +2633,6 @@ class ApiService {
     return data["orders"] ?? [];
   }
 
-  static Future<List<dynamic>> getAllMedicineOrders() async {
-    final response = await _get(
-      Uri.parse("$baseUrl/api/orders/all"),
-    );
-
-    final data = jsonDecode(response.body);
-
-    return data["orders"] ?? [];
-  }
-
   // ============================================================
   // LAB ORDERS
   // ============================================================
@@ -3000,21 +2879,6 @@ class ApiService {
     );
   }
 
-  static Future<Map<String, dynamic>> rejectLabOrder(
-    String orderId,
-  ) async {
-    final response = await _put(
-      Uri.parse(
-        "$baseUrl/api/lab-orders/reject/$orderId",
-      ),
-      headers: await _getAuthHeaders(),
-    );
-
-    return Map<String, dynamic>.from(
-      jsonDecode(response.body),
-    );
-  }
-
   // ============================================================
   // CANCEL LAB BOOKING
   // ============================================================
@@ -3233,22 +3097,6 @@ class ApiService {
     }
   }
 
-  static Future<Map<String, dynamic>> markSampleCollected(
-    String orderId,
-  ) async {
-    final response = await _put(
-      Uri.parse(
-        "$baseUrl/api/lab-orders/"
-        "sample-collected/$orderId",
-      ),
-      headers: await _getAuthHeaders(),
-    );
-
-    return Map<String, dynamic>.from(
-      jsonDecode(response.body),
-    );
-  }
-
   static Future<Map<String, dynamic>> markSampleReceived(
     String orderId,
   ) async {
@@ -3274,25 +3122,6 @@ class ApiService {
         "start-testing/$orderId",
       ),
       headers: await _getAuthHeaders(),
-    );
-
-    return Map<String, dynamic>.from(
-      jsonDecode(response.body),
-    );
-  }
-
-  static Future<Map<String, dynamic>> updateLabOrderStatus({
-    required String orderId,
-    required String status,
-  }) async {
-    final response = await _put(
-      Uri.parse(
-        "$baseUrl/api/lab-orders/status/$orderId",
-      ),
-      headers: await _getAuthHeaders(),
-      body: jsonEncode({
-        "status": status,
-      }),
     );
 
     return Map<String, dynamic>.from(
@@ -3634,54 +3463,6 @@ class ApiService {
   // a captured UPI payment for the exact expected amount exists.
   // ============================================================
 
-  static Future<Map<String, dynamic>> getQrPaymentStatus({
-    required String paymentRecordId,
-  }) async {
-    try {
-      if (paymentRecordId.trim().isEmpty) {
-        throw Exception(
-          "Payment record ID is required.",
-        );
-      }
-
-      final response = await _get(
-        Uri.parse(
-          "$baseUrl/api/payment/qr-status/"
-          "${Uri.encodeComponent(paymentRecordId)}",
-        ),
-        headers: await _getAuthHeaders(),
-      );
-
-      debugPrint("================================");
-      debugPrint("GET QR PAYMENT STATUS");
-      debugPrint(
-        "PAYMENT RECORD ID = $paymentRecordId",
-      );
-      debugPrint(
-        "STATUS = ${response.statusCode}",
-      );
-      debugPrint(
-        "BODY = ${response.body}",
-      );
-      debugPrint("================================");
-
-      final data = jsonDecode(response.body);
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        return Map<String, dynamic>.from(data);
-      }
-
-      throw Exception(
-        data["message"] ?? "Failed to get QR payment status.",
-      );
-    } catch (e) {
-      debugPrint(
-        "GET QR PAYMENT STATUS ERROR = $e",
-      );
-      rethrow;
-    }
-  }
-
   // ============================================================
   // CLOSE UPI QR
   //
@@ -3779,29 +3560,6 @@ class ApiService {
   // GET PAYMENT DETAILS BY ID
   // ============================================================
 
-  static Future<Map<String, dynamic>> getPaymentDetails(
-      String paymentId) async {
-    try {
-      final response = await _get(
-        Uri.parse("$baseUrl/api/payment/detail/$paymentId"),
-        headers: await _getAuthHeaders(),
-      );
-
-      final data = jsonDecode(response.body);
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        return Map<String, dynamic>.from(data);
-      }
-
-      throw Exception(
-        data["message"] ?? "Failed to fetch payment details.",
-      );
-    } catch (e) {
-      debugPrint("GET PAYMENT DETAILS ERROR = $e");
-      rethrow;
-    }
-  }
-
   // ============================================================
   // COLLECT COD PAYMENT
   //
@@ -3810,227 +3568,6 @@ class ApiService {
   // Used when delivery partner actually
   // receives cash from patient.
   // ============================================================
-
-  static Future<Map<String, dynamic>> collectCODPayment({
-    required String orderId,
-  }) async {
-    try {
-      final response = await _put(
-        Uri.parse(
-          "$baseUrl/api/orders/cod/collect/$orderId",
-        ),
-        headers: await _getAuthHeaders(),
-      );
-
-      final data = jsonDecode(response.body);
-
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        return Map<String, dynamic>.from(data);
-      }
-
-      throw Exception(
-        data["message"] ?? "Failed to collect COD payment.",
-      );
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  // ============================================================
-  // ADDRESS APIs
-  // ============================================================
-
-  static Future<Map<String, dynamic>> addAddress({
-    required String userId,
-    required String label,
-    required String fullAddress,
-    String landmark = "",
-    required String city,
-    required String state,
-    required String pincode,
-    double? latitude,
-    double? longitude,
-    bool isDefault = false,
-  }) async {
-    try {
-      final response = await _post(
-        Uri.parse("$baseUrl/api/addresses/add"),
-        headers: await _getAuthHeaders(),
-        body: jsonEncode({
-          "userId": userId,
-          "label": label,
-          "fullAddress": fullAddress,
-          "landmark": landmark,
-          "city": city,
-          "state": state,
-          "pincode": pincode,
-          "latitude": latitude,
-          "longitude": longitude,
-          "isDefault": isDefault,
-        }),
-      );
-
-      return Map<String, dynamic>.from(
-        jsonDecode(response.body),
-      );
-    } catch (e) {
-      return {
-        "success": false,
-        "message": e.toString(),
-      };
-    }
-  }
-
-  static Future<Map<String, dynamic>> getAddresses(
-    String userId,
-  ) async {
-    try {
-      final response = await _get(
-        Uri.parse(
-          "$baseUrl/api/addresses/"
-          "${Uri.encodeComponent(userId)}",
-        ),
-        headers: await _getAuthHeaders(),
-      );
-
-      return Map<String, dynamic>.from(
-        jsonDecode(response.body),
-      );
-    } catch (e) {
-      return {
-        "success": false,
-        "message": e.toString(),
-        "addresses": [],
-      };
-    }
-  }
-
-  static Future<Map<String, dynamic>> updateAddress({
-    required String userId,
-    required String addressId,
-    String? label,
-    String? fullAddress,
-    String? landmark,
-    String? city,
-    String? state,
-    String? pincode,
-    double? latitude,
-    double? longitude,
-    bool? isDefault,
-  }) async {
-    try {
-      final Map<String, dynamic> body = {};
-
-      if (label != null) {
-        body["label"] = label;
-      }
-
-      if (fullAddress != null) {
-        body["fullAddress"] = fullAddress;
-      }
-
-      if (landmark != null) {
-        body["landmark"] = landmark;
-      }
-
-      if (city != null) {
-        body["city"] = city;
-      }
-
-      if (state != null) {
-        body["state"] = state;
-      }
-
-      if (pincode != null) {
-        body["pincode"] = pincode;
-      }
-
-      if (latitude != null) {
-        body["latitude"] = latitude;
-      }
-
-      if (longitude != null) {
-        body["longitude"] = longitude;
-      }
-
-      if (isDefault != null) {
-        body["isDefault"] = isDefault;
-      }
-
-      final response = await _put(
-        Uri.parse(
-          "$baseUrl/api/addresses/"
-          "${Uri.encodeComponent(userId)}/"
-          "${Uri.encodeComponent(addressId)}",
-        ),
-        headers: await _getAuthHeaders(),
-        body: jsonEncode(body),
-      );
-
-      return Map<String, dynamic>.from(
-        jsonDecode(response.body),
-      );
-    } catch (e) {
-      return {
-        "success": false,
-        "message": e.toString(),
-      };
-    }
-  }
-
-  static Future<Map<String, dynamic>> deleteAddress({
-    required String userId,
-    required String addressId,
-  }) async {
-    try {
-      final response = await _delete(
-        Uri.parse(
-          "$baseUrl/api/addresses/"
-          "${Uri.encodeComponent(userId)}/"
-          "${Uri.encodeComponent(addressId)}",
-        ),
-        headers: await _getAuthHeaders(),
-      );
-
-      return Map<String, dynamic>.from(
-        jsonDecode(response.body),
-      );
-    } catch (e) {
-      return {
-        "success": false,
-        "message": e.toString(),
-      };
-    }
-  }
-
-  static Future<Map<String, dynamic>> setDefaultAddress({
-    required String userId,
-    required String addressId,
-  }) async {
-    try {
-      final response = await _put(
-        Uri.parse(
-          "$baseUrl/api/addresses/"
-          "${Uri.encodeComponent(userId)}/"
-          "default/"
-          "${Uri.encodeComponent(addressId)}",
-        ),
-        headers: await _getAuthHeaders(),
-        body: jsonEncode({
-          "userId": userId,
-        }),
-      );
-
-      return Map<String, dynamic>.from(
-        jsonDecode(response.body),
-      );
-    } catch (e) {
-      return {
-        "success": false,
-        "message": e.toString(),
-      };
-    }
-  }
 
   // ============================================================
   // LAB TEST MANAGEMENT
@@ -4676,33 +4213,4 @@ class ApiService {
     );
   }
 
-  /// Fetches the latest lab booking details after a reschedule action.
-  static Future<Map<String, dynamic>> refreshLabOrder(
-    String orderId,
-  ) async {
-    if (orderId.trim().isEmpty) {
-      throw ArgumentError("Lab order ID is required.");
-    }
-
-    final response = await _get(
-      Uri.parse(
-        "$baseUrl/api/lab-orders/"
-        "${Uri.encodeComponent(orderId)}",
-      ),
-    );
-
-    final dynamic decoded = jsonDecode(response.body);
-    final data = decoded is Map
-        ? Map<String, dynamic>.from(decoded)
-        : <String, dynamic>{};
-
-    if (response.statusCode >= 200 && response.statusCode < 300) {
-      return data;
-    }
-
-    throw Exception(
-      data["message"]?.toString() ??
-          "Failed to refresh lab booking (${response.statusCode})",
-    );
-  }
 }

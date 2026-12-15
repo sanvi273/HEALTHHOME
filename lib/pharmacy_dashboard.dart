@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:healthhome/screens/onboarding_screen.dart';
-import '../services/api_service.dart';
-import '../services/incoming_call_service.dart';
+import 'services/api_service.dart';
+import 'services/incoming_call_service.dart';
 import 'services/phone_auth_service.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
-import '../pharmacy/add_medicine_page.dart';
-import '../pharmacy/my_medicines_page.dart';
+import 'pharmacy/add_medicine_page.dart';
+import 'pharmacy/my_medicines_page.dart';
 import 'widgets/delete_account_button.dart';
 import 'widgets/help_support_card.dart';
 import 'widgets/ratings_card.dart';
