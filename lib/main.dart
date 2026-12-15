@@ -332,6 +332,8 @@ class _CheckLoginScreenState
   // ====================================================
 
   Future<void> checkLogin() async {
+    // ignore: avoid_print
+    print('HH STARTUP: checking saved login');
 
     final prefs =
         await SharedPreferences
@@ -567,6 +569,8 @@ if (normalizedRole == "admin") {
   void _openPage(
     Widget page,
   ) {
+    // ignore: avoid_print
+    print('HH STARTUP: opening ${page.runtimeType}');
 
     if (!mounted) return;
 
@@ -586,6 +590,8 @@ if (normalizedRole == "admin") {
   // ====================================================
 
   void _openOnboarding() {
+    // ignore: avoid_print
+    print('HH STARTUP: opening onboarding');
 
     if (!mounted) return;
 

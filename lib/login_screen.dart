@@ -91,7 +91,10 @@ class _LoginScreenState extends State<LoginScreen> {
   void _setAuthStep(String? step) {
     _authStepTimer?.cancel();
     if (step != null) {
-      debugPrint('LOGIN STEP: $step');
+      // print (not debugPrint) so the step also shows in release logs.
+      // Phone numbers are masked.
+      // ignore: avoid_print
+      print('HH LOGIN STEP: ${step.replaceAll(RegExp(r'\+?\d{6,}'), '+**********')}');
       _authStepTimer = Timer(const Duration(seconds: 10), () {
         if (mounted && authStep == step) setState(() => authStepSlow = true);
       });
@@ -735,7 +738,8 @@ class _LoginScreenState extends State<LoginScreen> {
     int generation,
   ) async {
     if (!mounted || generation != otpRequestGeneration) {
-      debugPrint('LOGIN STEP: verification superseded by a newer request');
+      // ignore: avoid_print
+      print('HH LOGIN STEP: verification superseded by a newer request');
       return;
     }
     final idToken = await user.getIdToken(true).timeout(
@@ -786,9 +790,8 @@ class _LoginScreenState extends State<LoginScreen> {
     if (error is FirebaseAuthException) {
       // Keep the exact Firebase code visible in logs. It distinguishes quota,
       // region-policy, reCAPTCHA/domain, and Android app-verification failures.
-      debugPrint(
-        'PHONE AUTH UI ERROR code=${error.code} message=${error.message}',
-      );
+      // ignore: avoid_print
+      print('HH LOGIN ERROR: firebase ${error.code}');
       final firebaseMessage = error.message?.trim() ?? '';
       message = switch (error.code) {
         'invalid-phone-number' => 'Enter a valid phone number.',
@@ -814,8 +817,9 @@ class _LoginScreenState extends State<LoginScreen> {
             : 'Phone verification failed (${error.code}).',
       };
     } else {
-      debugPrint('PHONE AUTH UI ERROR error=$error');
       final text = error.toString();
+      // ignore: avoid_print
+      print('HH LOGIN ERROR: ${error.runtimeType}');
       if (error is TimeoutException ||
           text.contains('SocketException') ||
           text.contains('ClientException') ||
