@@ -113,11 +113,71 @@ class ApiService {
     }
   }
 
+  // Public lists (doctors, labs, lab tests, pharmacies) are the same for
+  // every user. Medicines are left out because stock changes with every
+  // order. Keep them for 2 minutes so tabs and back-navigation
+  // open instantly. Any successful change made from the app clears them.
+  static const Duration _publicListTtl = Duration(minutes: 2);
+  static const Set<String> _publicListPaths = {
+    '/api/doctors/all',
+    '/api/labs/all',
+    '/api/labs/tests/all',
+    '/api/pharmacies/all',
+  };
+  static final Map<String, _CacheEntry<http.Response>> _publicListCache = {};
+  // Identical GETs made at the same moment (e.g. two widgets loading the same
+  // data) share one network request.
+  static final Map<String, Future<http.Response>> _inFlightGets = {};
+
   static Future<http.Response> _get(
     Uri url, {
     Map<String, String>? headers,
-  }) =>
-      _checked(_apiClient.get(url, headers: headers).timeout(_requestTimeout), headers);
+  }) {
+    final isPublicList = _publicListPaths.contains(url.path);
+    final listKey = url.toString();
+    if (isPublicList) {
+      final cached = _publicListCache[listKey];
+      if (cached != null && cached.isFresh(_publicListTtl)) {
+        return Future.value(cached.value);
+      }
+    }
+    final key = '$listKey|${headers?['Authorization'] ?? ''}';
+    final pending = _inFlightGets[key];
+    if (pending != null) return pending;
+
+    final request = _checked(
+      _apiClient.get(url, headers: headers).timeout(_requestTimeout),
+      headers,
+    ).then((response) {
+      if (isPublicList && response.statusCode == 200) {
+        _publicListCache[listKey] = _CacheEntry(response, DateTime.now());
+      }
+      return response;
+    }).whenComplete(() => _inFlightGets.remove(key));
+    _inFlightGets[key] = request;
+    return request;
+  }
+
+  static Future<http.Response> _afterWrite(Future<http.Response> request) =>
+      request.then((response) {
+        if (response.statusCode < 400) _publicListCache.clear();
+        return response;
+      });
+
+  /// Loads the patient's main lists in the background right after the home
+  /// screen opens, so Doctors, Pharmacy and Lab tabs open without waiting.
+  static Future<void> prefetchPatientLists() async {
+    for (final path in const [
+      '/api/doctors/all',
+      '/api/pharmacies/all',
+      '/api/labs/all',
+      '/api/labs/tests/all',
+    ]) {
+      unawaited(
+        _get(Uri.parse('$baseUrl$path')).then<void>((_) {}, onError: (_) {}),
+      );
+    }
+  }
 
   static Future<http.Response> _post(
     Uri url, {
@@ -125,7 +185,7 @@ class ApiService {
     Object? body,
     Encoding? encoding,
   }) =>
-      _checked(
+      _afterWrite(_checked(
         _apiClient.post(
           url,
           headers: headers,
@@ -133,7 +193,7 @@ class ApiService {
           encoding: encoding,
         ).timeout(_requestTimeout),
         headers,
-      );
+      ));
 
   static Future<http.Response> _put(
     Uri url, {
@@ -141,7 +201,7 @@ class ApiService {
     Object? body,
     Encoding? encoding,
   }) =>
-      _checked(
+      _afterWrite(_checked(
         _apiClient.put(
           url,
           headers: headers,
@@ -149,7 +209,7 @@ class ApiService {
           encoding: encoding,
         ).timeout(_requestTimeout),
         headers,
-      );
+      ));
 
   static Future<http.Response> _delete(
     Uri url, {
@@ -157,7 +217,7 @@ class ApiService {
     Object? body,
     Encoding? encoding,
   }) =>
-      _checked(
+      _afterWrite(_checked(
         _apiClient.delete(
           url,
           headers: headers,
@@ -165,7 +225,7 @@ class ApiService {
           encoding: encoding,
         ).timeout(_requestTimeout),
         headers,
-      );
+      ));
 
   static const Duration _termsCacheTtl = Duration(minutes: 5);
   static const Duration _doctorsCacheTtl = Duration(seconds: 30);
@@ -814,6 +874,7 @@ class ApiService {
   // ============================================================
 
   static Future<List<dynamic>> getDoctors({bool forceRefresh = false}) async {
+    if (forceRefresh) _publicListCache.remove('$baseUrl/api/doctors/all');
     final cached = _doctorsCache["all"];
     if (!forceRefresh &&
         cached != null &&

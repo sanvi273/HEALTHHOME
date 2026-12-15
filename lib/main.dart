@@ -429,6 +429,22 @@ class _CheckLoginScreenState
         _openOnboarding();
         return;
       }
+      final professionalRole =
+          normalizedRole == "lab" ? "laboratory" : normalizedRole;
+      final readyKey = professionalReadyKey(professionalRole, phone);
+      if (prefs.getBool(readyKey) == true) {
+        // Approved before and profile set up: open the dashboard straight
+        // away and re-check approval in the background.
+        final navigator = Navigator.of(context);
+        _openPage(_professionalDashboard(professionalRole));
+        unawaited(_recheckProfessionalApproval(
+          navigator,
+          professionalRole,
+          token,
+          readyKey,
+        ));
+        return;
+      }
       _openPage(ProfessionalVerificationScreen(role: normalizedRole));
       return;
     }
@@ -642,4 +658,45 @@ if (normalizedRole == "admin") {
       ),
     );
   }
+}
+
+// Saved once a doctor, lab or pharmacy is approved and has a profile, so the
+// next app open skips the verification screen and opens the dashboard.
+String professionalReadyKey(String role, String phone) {
+  final normalized = role.trim().toLowerCase() == "lab"
+      ? "laboratory"
+      : role.trim().toLowerCase();
+  return "professionalReady_${normalized}_$phone";
+}
+
+Widget _professionalDashboard(String role) {
+  if (role == "doctor") return const DoctorDashboard();
+  if (role == "pharmacy") return const PharmacyDashboard();
+  return const LaboratoryDashboard();
+}
+
+// If approval was withdrawn, go back to the verification screen. Network
+// errors keep the dashboard open; the server still checks every request.
+Future<void> _recheckProfessionalApproval(
+  NavigatorState navigator,
+  String role,
+  String token,
+  String readyKey,
+) async {
+  try {
+    final response = await ApiService.getMyVerification(token: token);
+    final verification = response["verification"];
+    if (response["success"] != true || verification is! Map) return;
+    final status = verification["status"]?.toString().toUpperCase() ?? "";
+    if (status == "APPROVED") return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(readyKey);
+    if (!navigator.mounted) return;
+    navigator.pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => ProfessionalVerificationScreen(role: role),
+      ),
+      (route) => false,
+    );
+  } catch (_) {}
 }

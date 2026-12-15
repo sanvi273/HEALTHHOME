@@ -1,3 +1,5 @@
+import 'dart:async';
+import '../../services/api_service.dart';
 import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -92,6 +94,11 @@ class _PatientMainContentState
   void initState() {
     super.initState();
     _pages[0] = _createPage(0);
+    // Once the home screen is showing, load the Doctors, Pharmacy and Lab
+    // lists in the background so those tabs open without waiting.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(ApiService.prefetchPatientLists());
+    });
   }
 
   Widget _createPage(int index) {

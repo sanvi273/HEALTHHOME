@@ -1,3 +1,4 @@
+import 'main.dart' show professionalReadyKey;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -275,6 +276,12 @@ class _ProfessionalVerificationScreenState
       return;
     }
 
+    if (destination is DoctorDashboard ||
+        destination is LaboratoryDashboard ||
+        destination is PharmacyDashboard) {
+      // Next app open goes straight to the dashboard.
+      await prefs.setBool(professionalReadyKey(role, phone), true);
+    }
     if (!mounted) return;
     Navigator.pushAndRemoveUntil(
       context,
